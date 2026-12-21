@@ -810,8 +810,10 @@ done
 cat > /usr/local/bin/hermes-life-os-shell <<'SHELLEOF'
 #!/usr/bin/env bash
 # Öffnet eine Shell mit geladener Hermes-Life-OS-Konfiguration (HOME, Provider-Keys).
-# Beispiel: hermes-life-os-shell -c 'hermes-life-os --mode chat'
+# Beispiel: /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os --mode chat'
 set -euo pipefail
+# pct exec setzt einen minimalen PATH ohne /usr/local/bin – hier ergänzen.
+export PATH="/usr/local/bin:$PATH"
 ENV_FILE=/etc/hermes-life-os/hermes-life-os.env
 if [[ -r "$ENV_FILE" ]]; then
   set -a
@@ -990,8 +992,8 @@ summary() {
   printf '  Daten        : /var/lib/hermes-life-os/.hermes/life-os (JSON, im Container)\n'
   printf '  Konfig       : /etc/hermes-life-os/hermes-life-os.env (0600)\n'
   printf '  Provider     : %s\n' "${EFFECTIVE_PROVIDER_NOTE:-nicht konfiguriert}"
-  printf '  CLI/Chat     : pct exec %s -- hermes-life-os-shell -c '\''hermes-life-os --mode chat'\''\n' "$CT_ID"
-  printf '  Tool-CLI     : pct exec %s -- hermes-life-os-shell -c '\''hermes-life-os-tool list'\''\n' "$CT_ID"
+  printf '  CLI/Chat     : pct exec %s -- /usr/local/bin/hermes-life-os-shell -c '\''hermes-life-os --mode chat'\''\n' "$CT_ID"
+  printf '  Tool-CLI     : pct exec %s -- /usr/local/bin/hermes-life-os-shell -c '\''hermes-life-os-tool list'\''\n' "$CT_ID"
   if [[ "$SUMMARY_MODE" == "install" && -n "$CT_PASSWORD" ]]; then
     printf '  Root-PW      : %s (wird im Klartext angezeigt – danach ändern!)\n' "$CT_PASSWORD"
   fi

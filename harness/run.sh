@@ -732,7 +732,7 @@ assert_out "Container    : 200 (hermes-life-os) – running"
 assert_out "Daten        : /var/lib/hermes-life-os/.hermes/life-os"
 assert_out "Konfig       : /etc/hermes-life-os/hermes-life-os.env"
 assert_out "Provider     : nicht konfiguriert"
-assert_out "CLI/Chat     : pct exec 200 -- hermes-life-os-shell -c 'hermes-life-os --mode chat'"
+assert_out "CLI/Chat     : pct exec 200 -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os --mode chat'"
 assert_oregex 'Root-PW      : [A-Za-z0-9]{12,}'
 assert_out "Update       : bash -c"
 assert_calls 1 "pveam download local debian-12-standard_12.12-1_amd64.tar.zst"
@@ -784,6 +784,7 @@ assert_file "$SHELL_PATH"
 assert_perm "$SHELL_PATH" 755
 assert_fcontains "$SHELL_PATH" "ENV_FILE=$MK/etc/hermes-life-os/hermes-life-os.env"
 assert_fcontains "$SHELL_PATH" "set -a"
+assert_fcontains "$SHELL_PATH" 'export PATH="/usr/local/bin:$PATH"'
 assert_fcontains "$SHELL_PATH" 'exec /bin/bash "$@"'
 
 # ════════════════ C. Storage-Auswahl ════════════════

@@ -63,16 +63,16 @@ Die Summary am Ende zeigt URL, CTID, IP, Version, Provider-Status, Root-Passwort
 - **Web-Dashboard:** `http://<CT-IP>:8080` – read-only, zeigt Trends/Retrospective/Korrelationen/Gewohnheiten. **Kein Login!** Nur im LAN betreiben (ggf. PVE-Firewall oder Tailscale davor). Das Diagramm lädt Chart.js von `cdnjs.cloudflare.com` (Browser braucht Internet; ohne Internet bleiben die Karten leer, die API funktioniert trotzdem).
 - **Chat / Agent (CLI):** braucht ein LLM-Backend (Ollama, OpenAI, Anthropic oder OpenRouter). Im Container:
   ```bash
-  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os --mode chat'
-  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os --mode onboard'
-  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os --mode morning'
+  pct exec <CTID> -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os --mode chat'
+  pct exec <CTID> -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os --mode onboard'
+  pct exec <CTID> -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os --mode morning'
   ```
-  `hermes-life-os-shell` lädt zuvor `/etc/hermes-life-os/hermes-life-os.env` (inkl. `HOME` und Provider-Keys). Alternativ interaktiv: `pct enter <CTID>`, dann `hermes-life-os-shell` und darin `hermes-life-os --mode chat`.
+  `hermes-life-os-shell` lädt zuvor `/etc/hermes-life-os/hermes-life-os.env` (inkl. `HOME` und Provider-Keys). Alternativ interaktiv: `pct enter <CTID>`, dann `/usr/local/bin/hermes-life-os-shell` und darin `hermes-life-os --mode chat`.
 - **Ohne LLM nutzbar:** Tool-CLI und Dashboard funktionieren sofort:
   ```bash
-  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os-tool list'
-  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os-tool run add_task text="Test" due=friday priority=high'
-  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os-tool run plan_my_day'
+  pct exec <CTID> -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os-tool list'
+  pct exec <CTID> -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os-tool run add_task text="Test" due=friday priority=high'
+  pct exec <CTID> -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os-tool run plan_my_day'
   ```
 - **Provider/Key setzen** (jederzeit, auch nachträglich):
   ```bash
@@ -161,7 +161,7 @@ HermesLifeOSProxmox/
 
 - `bash -n install/hermes-life-os.sh` ✔
 - `shellcheck -S warning install/hermes-life-os.sh` ✔ (0 Warnungen)
-- Mock-Harness `bash harness/run.sh`: **282/282 bestanden** (Argument-/Wert-Validierung, Install happy path inkl. Env/Unit/Patch/Symlinks, Storage-Reserve-Regeln, Template/Arch, PyPI-Version/Fallback/Pin, Provider/Key ohne Key-Leak, Interaktion, Status, Update inkl. Port-Erhalt/Env-Erhalt, Uninstall, Fehlerketten/Diagnose, `--debug`).
+- Mock-Harness `bash harness/run.sh`: **287/287 bestanden** (Argument-/Wert-Validierung, Install happy path inkl. Env/Unit/Patch/Symlinks, Storage-Reserve-Regeln, Template/Arch, PyPI-Version/Fallback/Pin, Provider/Key ohne Key-Leak, Interaktion, Status, Update inkl. Port-Erhalt/Env-Erhalt, Uninstall, Fehlerketten/Diagnose, `--debug`).
 - Mobile-Check lokal (Playwright/Chromium, 320/360/375/390/414/430 px) gegen das gepatchte Dashboard: 0 Überläufe, Select 16 px, `overflow-x: clip`.
 
 **Live-Test auf Proxmox VE:** _wird nach dem Test auf ProxSmartHome ergänzt._
