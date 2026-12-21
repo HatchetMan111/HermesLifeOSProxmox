@@ -1,4 +1,4 @@
-# 🧠 HermesLifeOSServer
+# 🧠 HermesLifeOSProxmox
 
 One-Click-Installer für [Hermes Life OS](https://github.com/Lethe044/hermes-life-os) (`Lethe044/hermes-life-os`, MIT): ein local-first Self-Tracking- und Lebensorganisations-System (Stimmung, Schlaf, Essen, Gewohnheiten, Aufgaben, Finanzen, Projekte …) mit 456 Tools, Chat-Agent und optionalem read-only Web-Dashboard – als unprivilegierter LXC-Container auf Proxmox VE.
 
@@ -13,13 +13,13 @@ Kein Docker, kein Cloud-Konto: Der Installer legt einen Debian-Container an, ins
 Auf dem Proxmox-Host als root:
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)"
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)"
 ```
 
 Mit Optionen (direkt hinter dem schließenden Anführungszeichen):
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --id 215 --provider openrouter --api-key sk-or-...
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --id 215 --provider openrouter --api-key sk-or-...
 ```
 
 Komplett ohne Rückfragen (Defaults + Umgebungsvariablen):
@@ -27,7 +27,7 @@ Komplett ohne Rückfragen (Defaults + Umgebungsvariablen):
 ```bash
 CTID=215 CPU=1 RAM=1024 DISK=4 \
 PROVIDER=openrouter API_KEY=sk-or-... \
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --non-interactive
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --non-interactive
 ```
 
 Der Installer fragt interaktiv nach Container-ID, CPU, RAM, Disk, Unprivileged, optionaler statischer IP und Root-Passwort (Defaults in eckigen Klammern). LLM-Provider/API-Key sind optional und können auch später in der Env-Datei gesetzt werden.
@@ -91,20 +91,20 @@ Die Summary am Ende zeigt URL, CTID, IP, Version, Provider-Status, Root-Passwort
 
 ```bash
 # Status (Container, Service, Version, Provider, URL)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --status
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --status
 
 # Update (PyPI-Paket + Service; Env/Keys/Port/Daten bleiben erhalten)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --update
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --update
 
 # Update mit neuem Provider/Key oder gepinnter Version
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --update --provider openai --api-key sk-...
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --update --version 1.64.0
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --update --provider openai --api-key sk-...
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --update --version 1.64.0
 
 # Deinstallation (löscht den Container inkl. aller Hermes-Life-OS-Daten!)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --uninstall --id 215
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --uninstall --id 215
 
 # Debug (bash -x)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --debug --status
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)" --debug --status
 ```
 
 `--status`/`--update`/`--uninstall` finden den Container über den Hostnamen `hermes-life-os`; bei abweichender ID `--id <CTID>` angeben. Ein Port-Wechsel per `--update --port` wird bewusst abgelehnt (vorhandenen Port aus der Env-Datei).
@@ -149,7 +149,7 @@ Umgebungsvariablen für `--non-interactive`: `CTID CPU RAM DISK SWAP UNPRIV BRID
 ## Repo-Layout
 
 ```
-HermesLifeOS-Proxmox/
+HermesLifeOSProxmox/
 ├── install/hermes-life-os.sh          # Host-Installer = Ziel des One-Liners
 ├── deploy/hermes-life-os-web.service  # systemd-Unit (Referenz; Installer schreibt sie mit Port/CT-Pfaden)
 ├── harness/run.sh                     # Mock-Harness (unshare-Mock-PVE, 282 Checks)

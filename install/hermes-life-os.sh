@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  Hermes Life OS – One-Click-Installer (Proxmox VE)
-#  https://github.com/HatchetMan111/HermesLifeOSServer
+#  https://github.com/HatchetMan111/HermesLifeOSProxmox
 #
 #  Erstellt einen unprivilegierten LXC-Container (Debian 12, Fallback 13) und
 #  installiert darin Hermes Life OS (https://github.com/Lethe044/hermes-life-os,
@@ -18,7 +18,7 @@
 #  Ohne LLM funktionieren Tool-CLI und Dashboard vollständig.
 #
 #  Installation (auf dem Proxmox-Host als root):
-#    bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)"
+#    bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)"
 #
 #  Mit Optionen (direkt hinter dem schließenden Anführungszeichen):
 #    ... " --id 215 --provider openrouter --api-key sk-or-...
@@ -46,8 +46,8 @@ PYPI_PACKAGE="hermes-life-os"
 VERSION_FALLBACK="1.64.0"    # Fallback, wenn die PyPI-Abfrage scheitert
 APP_VERSION="${VERSION:-}"   # optionaler Pin, z. B. 1.64.0
 
-ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)"'
-REPO_URL="https://github.com/HatchetMan111/HermesLifeOSServer"
+ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)"'
+REPO_URL="https://github.com/HatchetMan111/HermesLifeOSProxmox"
 
 # Container
 CT_ID="${CTID:-}"             # leer = automatisch (nächste freie ID)
