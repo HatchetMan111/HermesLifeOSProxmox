@@ -1,0 +1,171 @@
+# 🧠 HermesLifeOSServer
+
+One-Click-Installer für [Hermes Life OS](https://github.com/Lethe044/hermes-life-os) (`Lethe044/hermes-life-os`, MIT): ein local-first Self-Tracking- und Lebensorganisations-System (Stimmung, Schlaf, Essen, Gewohnheiten, Aufgaben, Finanzen, Projekte …) mit 456 Tools, Chat-Agent und optionalem read-only Web-Dashboard – als unprivilegierter LXC-Container auf Proxmox VE.
+
+Upstream-Paket: [`hermes-life-os` auf PyPI](https://pypi.org/project/hermes-life-os/) (Python ≥ 3.10) · Installer v1.0.0
+
+Kein Docker, kein Cloud-Konto: Der Installer legt einen Debian-Container an, installiert das PyPI-Paket `hermes-life-os[web,encryption]` in ein venv, richtet den Systemuser `hermes-life-os` und den systemd-Service `hermes-life-os-web` (Dashboard auf Port 8080) ein. Daten liegen ausschließlich im Container unter `/var/lib/hermes-life-os/.hermes/life-os` (JSON).
+
+> **Nicht zu verwechseln mit [Hermes Agent](https://hermesagent.com)** (NousResearch). Hermes Life OS entstand für dessen Hackathon, ist aber eine eigenständige Python-App – kein Plugin und keine Erweiterung für den Hermes-Agent-Container.
+
+## Installation
+
+Auf dem Proxmox-Host als root:
+
+```bash
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)"
+```
+
+Mit Optionen (direkt hinter dem schließenden Anführungszeichen):
+
+```bash
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --id 215 --provider openrouter --api-key sk-or-...
+```
+
+Komplett ohne Rückfragen (Defaults + Umgebungsvariablen):
+
+```bash
+CTID=215 CPU=1 RAM=1024 DISK=4 \
+PROVIDER=openrouter API_KEY=sk-or-... \
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --non-interactive
+```
+
+Der Installer fragt interaktiv nach Container-ID, CPU, RAM, Disk, Unprivileged, optionaler statischer IP und Root-Passwort (Defaults in eckigen Klammern). LLM-Provider/API-Key sind optional und können auch später in der Env-Datei gesetzt werden.
+
+## Was das Script tut
+
+1. Prüft Templates (`pveam update`/`available`/`download`) und lädt **Debian 12** (Python 3.11; Fallback Debian 13), passend zur Host-Architektur (`amd64`/`arm64`).
+2. Wählt den Storage automatisch: Thin-Pools (`lvmthin`/`zfs`/`btrfs`) nur, wenn nach der Disk **mindestens 25 % (min. 5 GB) Reserve** frei bleiben; sonst `dir`/`lvm` mit genug Platz. Reicht nirgends genug, bricht es **vor** `pct create` ab. (Auf ProxSmartHome 2026-12-21 griff die Reserve-Regel → `local`.)
+3. Ermittelt die aktuelle Version von PyPI (`pypi.org/pypi/hermes-life-os/json`, Fallback `1.64.0`) – oder nutzt `--version`.
+4. Erstellt unprivilegierten LXC (`--unprivileged 1`, `nesting=1,keyctl=1`, `onboot=1`, `start=1`, Hostname `hermes-life-os`).
+5. Installiert im CT `ca-certificates curl python3 python3-venv`, legt Systemuser `hermes-life-os` mit Gruppe und `/var/lib/hermes-life-os` (0700) an.
+6. Erstellt `/opt/hermes-life-os/.venv` und installiert `hermes-life-os[web,encryption]` (optional gepinnt via `==X.Y.Z`), `pip --upgrade`.
+7. Wendet einen **idempotenten Mobile-CSS-Patch** auf das Upstream-Dashboard an (Select/Button 16 px bzw. 40 px Touch-Höhe, `overflow-x: clip`, `overscroll-behavior-x: none`, kompakte Abstände ≤ 600 px) – der Patch wird bei jedem Update erneut angewandt.
+8. Schreibt `/etc/hermes-life-os/hermes-life-os.env` (0600, `hermes-life-os:hermes-life-os`) mit `HOME=/var/lib/hermes-life-os`, `HERMES_LIFE_OS_PORT` und optional `LIFE_OS_PROVIDER` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OLLAMA_HOST`.
+9. Schreibt die gehärtete systemd-Unit `hermes-life-os-web.service` (`ProtectSystem=strict`, `ProtectHome=true`, `NoNewPrivileges`, `PrivateTmp`, `ReadWritePaths=/var/lib/hermes-life-os`, `Restart=always`) und startet den Dienst auf `0.0.0.0:8080`.
+10. Verlinkt alle `hermes-life-os*`-CLIs nach `/usr/local/bin` und legt den Env-Wrapper `/usr/local/bin/hermes-life-os-shell` an.
+11. Verifiziert: `systemctl is-active hermes-life-os-web`, `GET /` = 200 und `GET /api/dashboard-data` liefert JSON; bei Fehlern gibt es die volle Fehlerkette inkl. `systemctl status` + `journalctl` und einen klaren Exit-Code.
+
+## Ressourcen
+
+| Lastprofil | vCPU | RAM | Disk |
+|---|---|---|---|
+| Standard (empfohlen, Dashboard + CLI) | 1 | 1024 MB | 4 GB |
+| Viele Profile / große Datenmengen | 1–2 | 1024–2048 MB | 8 GB |
+| Zusätzlich lokales Ollama im selben CT | 2–4 | 4096 MB+ | 16 GB+ (Modell ~5 GB) |
+
+Defaults des Installers: **1 vCPU, 1024 MB RAM, 512 MB Swap, 4 GB Disk, DHCP (`vmbr0`)**. Das LLM läuft standardmäßig extern (API) oder auf einem anderen Host (Ollama); das Dashboard/Flask selbst braucht nur wenige MB RAM.
+
+## Nach der Installation
+
+Die Summary am Ende zeigt URL, CTID, IP, Version, Provider-Status, Root-Passwort (einmalig) und alle Befehle.
+
+- **Web-Dashboard:** `http://<CT-IP>:8080` – read-only, zeigt Trends/Retrospective/Korrelationen/Gewohnheiten. **Kein Login!** Nur im LAN betreiben (ggf. PVE-Firewall oder Tailscale davor). Das Diagramm lädt Chart.js von `cdnjs.cloudflare.com` (Browser braucht Internet; ohne Internet bleiben die Karten leer, die API funktioniert trotzdem).
+- **Chat / Agent (CLI):** braucht ein LLM-Backend (Ollama, OpenAI, Anthropic oder OpenRouter). Im Container:
+  ```bash
+  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os --mode chat'
+  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os --mode onboard'
+  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os --mode morning'
+  ```
+  `hermes-life-os-shell` lädt zuvor `/etc/hermes-life-os/hermes-life-os.env` (inkl. `HOME` und Provider-Keys). Alternativ interaktiv: `pct enter <CTID>`, dann `hermes-life-os-shell` und darin `hermes-life-os --mode chat`.
+- **Ohne LLM nutzbar:** Tool-CLI und Dashboard funktionieren sofort:
+  ```bash
+  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os-tool list'
+  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os-tool run add_task text="Test" due=friday priority=high'
+  pct exec <CTID> -- hermes-life-os-shell -c 'hermes-life-os-tool run plan_my_day'
+  ```
+- **Provider/Key setzen** (jederzeit, auch nachträglich):
+  ```bash
+  pct exec <CTID> -- nano /etc/hermes-life-os/hermes-life-os.env
+  # LIFE_OS_PROVIDER=openrouter
+  # OPENROUTER_API_KEY=sk-or-...
+  pct exec <CTID> -- systemctl restart hermes-life-os-web
+  ```
+  Oder direkt bei Installation/Update per `--provider openai --api-key …` (der Key wird nie ausgegeben/geloggt). `--provider ollama --ollama-host http://<host>:11434` nutzt ein bestehendes Ollama; `LIFE_OS_ENCRYPTION_KEY=...` in der Env-Datei aktiviert optionale Verschlüsselung (vorher Backup!).
+- **Daten:** `/var/lib/hermes-life-os/.hermes/life-os/` (JSON-Dateien, Profile unter `profiles/<name>/`), Backups über `hermes-life-os-backup`, Export über `hermes-life-os-export`.
+- **Logs:** `pct exec <CTID> -- journalctl -u hermes-life-os-web -f`
+
+> **Hinweis zu LLM-Kosten/Modellen:** Der Chat-Agent sendet bei jeder Anfrage alle 456 Tool-Schemata mit (~199 KB JSON ≈ 50 000 Tokens). Kleine lokale Modelle (z. B. `llama3.2:3b`) sind damit überfordert; Cloud-Provider mit großem Kontext sind schneller/zuverlässiger, aber pro Request nicht billig. Dashboard und `hermes-life-os-tool` brauchen kein LLM.
+
+## Verwaltung
+
+```bash
+# Status (Container, Service, Version, Provider, URL)
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --status
+
+# Update (PyPI-Paket + Service; Env/Keys/Port/Daten bleiben erhalten)
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --update
+
+# Update mit neuem Provider/Key oder gepinnter Version
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --update --provider openai --api-key sk-...
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --update --version 1.64.0
+
+# Deinstallation (löscht den Container inkl. aller Hermes-Life-OS-Daten!)
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --uninstall --id 215
+
+# Debug (bash -x)
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSServer/main/install/hermes-life-os.sh)" --debug --status
+```
+
+`--status`/`--update`/`--uninstall` finden den Container über den Hostnamen `hermes-life-os`; bei abweichender ID `--id <CTID>` angeben. Ein Port-Wechsel per `--update --port` wird bewusst abgelehnt (vorhandenen Port aus der Env-Datei).
+
+## Optionen
+
+```
+--id ID            Container-ID (Default: pvesh nextid / nächste freie)
+--storage NAME     Storage fürs rootfs (Default: automatisch, Thin-Pool mit Reserve bevorzugt)
+--rootfs GB        Disk-Größe (Default: 4)
+--cores N          vCPUs (Default: 1)
+--memory MB        RAM in MB (Default: 1024)
+--swap MB          Swap in MB (Default: 512)
+--bridge BR        Netzwerk-Bridge (Default: vmbr0)
+--ip CIDR          Statische IP, z. B. 192.168.1.50/24 (+ --gateway)
+--gateway GW       Gateway für statische IP
+--password PW      Root-Passwort des CTs (Default: automatisch generiert)
+--privileged       Privileged Container (nicht empfohlen)
+
+--port PORT        Port des Web-Dashboards (Default: 8080)
+--version X.Y.Z    PyPI-Version pinnen (Default: aktuelle Version von PyPI)
+--provider NAME    ollama | openai | anthropic | openrouter
+--api-key KEY      Key für openai | anthropic | openrouter (erfordert --provider)
+--ollama-host URL  OLLAMA_HOST setzen, z. B. http://10.120.1.50:11434
+
+--update | --uninstall | --status | --debug | --non-interactive | --help
+```
+
+Umgebungsvariablen für `--non-interactive`: `CTID CPU RAM DISK SWAP UNPRIV BRIDGE STATIC_IP GATEWAY STORAGE CT_PASSWORD PORT VERSION PROVIDER API_KEY OLLAMA_HOST`.
+
+## Bekannte Stolpersteine
+
+- **Dashboard ohne Login:** Die Upstream-Web-UI ist read-only, hat aber keine Authentifizierung. LXC nur im LAN erreichbar lassen; für Zugriff von außen Tailscale/Reverse-Proxy mit Auth davor.
+- **Plain HTTP:** Der Dienst spricht HTTP auf Port 8080. Keine Secrets über ungesicherte Netze; Admin-Zugriff läuft ohnehin über SSH/PVE.
+- **Chart.js per CDN:** Das Dashboard lädt die Diagramm-Bibliothek von cdnjs; ohne Internet im Browser bleiben die Trend-Karten leer (Daten/API sind lokal).
+- **Mobile-Patch:** Der Installer modifiziert die installierte `web_dashboard.py` idempotent um vier CSS-Regeln (Upstream hat 14,4-px-Selects → iOS-Auto-Zoom, kein `overflow-x: clip`). Nach `pip`-Updates wird der Patch automatisch neu gesetzt; ein Upstream-Update kann ihn obsolet machen.
+- **Speicher/Storage:** Auf dicht belegten Hosts greift die Thin-Pool-Reserve-Regel (25 %/min. 5 GB) – dann landet der CT auf `dir`/`lvm` oder der Installer bricht vor `pct create` ab. Kein `local-lvm`-Zwang.
+- **Kein Scheduler-/Bot-Service by default:** `hermes-life-os-scheduler`, `-telegram`, `-api` usw. sind im venv verfügbar, werden aber nicht als systemd-Service eingerichtet (brauchen LLM-Konfiguration bzw. Tokens). Bei Bedarf im Container nachziehen.
+- **Daten-Backup:** Vor Updates/Experimenten `hermes-life-os-backup` bzw. `pct snapshot`/PVE-Backup nutzen. Verschlüsselung (`LIFE_OS_ENCRYPTION_KEY`) hat keinen Passwort-Recovery.
+- **Upstream-Name:** Hermes Life OS ≠ Hermes Agent (NousResearch). Siehe Einleitung.
+
+## Repo-Layout
+
+```
+HermesLifeOS-Proxmox/
+├── install/hermes-life-os.sh          # Host-Installer = Ziel des One-Liners
+├── deploy/hermes-life-os-web.service  # systemd-Unit (Referenz; Installer schreibt sie mit Port/CT-Pfaden)
+├── harness/run.sh                     # Mock-Harness (unshare-Mock-PVE, 282 Checks)
+├── README.md
+└── LICENSE
+```
+
+## Tests / Verifikation
+
+- `bash -n install/hermes-life-os.sh` ✔
+- `shellcheck -S warning install/hermes-life-os.sh` ✔ (0 Warnungen)
+- Mock-Harness `bash harness/run.sh`: **282/282 bestanden** (Argument-/Wert-Validierung, Install happy path inkl. Env/Unit/Patch/Symlinks, Storage-Reserve-Regeln, Template/Arch, PyPI-Version/Fallback/Pin, Provider/Key ohne Key-Leak, Interaktion, Status, Update inkl. Port-Erhalt/Env-Erhalt, Uninstall, Fehlerketten/Diagnose, `--debug`).
+- Mobile-Check lokal (Playwright/Chromium, 320/360/375/390/414/430 px) gegen das gepatchte Dashboard: 0 Überläufe, Select 16 px, `overflow-x: clip`.
+
+**Live-Test auf Proxmox VE:** _wird nach dem Test auf ProxSmartHome ergänzt._
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE). Upstream Hermes Life OS: `Lethe044/hermes-life-os`, ebenfalls MIT.

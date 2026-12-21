@@ -1,0 +1,27 @@
+[Unit]
+Description=Hermes Life OS Web Dashboard
+Documentation=https://github.com/Lethe044/hermes-life-os
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes-life-os
+Group=hermes-life-os
+WorkingDirectory=/opt/hermes-life-os
+Environment=HOME=/var/lib/hermes-life-os
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/hermes-life-os/hermes-life-os.env
+# Der Installer ersetzt 8080 durch --port, falls abweichend gewählt:
+ExecStart=/opt/hermes-life-os/.venv/bin/hermes-life-os-web --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hermes-life-os
+
+[Install]
+WantedBy=multi-user.target
