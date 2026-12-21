@@ -152,7 +152,7 @@ Umgebungsvariablen für `--non-interactive`: `CTID CPU RAM DISK SWAP UNPRIV BRID
 HermesLifeOSProxmox/
 ├── install/hermes-life-os.sh          # Host-Installer = Ziel des One-Liners
 ├── deploy/hermes-life-os-web.service  # systemd-Unit (Referenz; Installer schreibt sie mit Port/CT-Pfaden)
-├── harness/run.sh                     # Mock-Harness (unshare-Mock-PVE, 282 Checks)
+├── harness/run.sh                     # Mock-Harness (unshare-Mock-PVE, 287 Checks)
 ├── README.md
 └── LICENSE
 ```
@@ -164,7 +164,16 @@ HermesLifeOSProxmox/
 - Mock-Harness `bash harness/run.sh`: **287/287 bestanden** (Argument-/Wert-Validierung, Install happy path inkl. Env/Unit/Patch/Symlinks, Storage-Reserve-Regeln, Template/Arch, PyPI-Version/Fallback/Pin, Provider/Key ohne Key-Leak, Interaktion, Status, Update inkl. Port-Erhalt/Env-Erhalt, Uninstall, Fehlerketten/Diagnose, `--debug`).
 - Mobile-Check lokal (Playwright/Chromium, 320/360/375/390/414/430 px) gegen das gepatchte Dashboard: 0 Überläufe, Select 16 px, `overflow-x: clip`.
 
-**Live-Test auf Proxmox VE:** _wird nach dem Test auf ProxSmartHome ergänzt._
+**Real auf Proxmox VE 9.1.1 getestet (2026-12-21, ProxSmartHome 10.120.1.11, Installer-Commit `308f155`):**
+- Frischer Install über den veröffentlichten One-Liner (`https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh`, Raw HTTP 200, SHA256 identisch) → **Exit 0**; Debian-12-Template, Storage-Auto `local` (Thin-Pool `local-lvm` wegen 25 %-Reserve-Regel nicht gewählt), PyPI-Version `1.64.0`.
+- CT **121** `hermes-life-os` @ **10.120.1.225:8080**, `unprivileged: 1`, `onboot: 1`, `features: nesting=1,keyctl=1`, `rootfs: local:121/…,size=4G`, 1 vCPU / 1024 MB RAM.
+- `systemctl is-active hermes-life-os-web` = `active`, `is-enabled` = `enabled`; `GET /` = **200**, `GET /api/dashboard-data` = **200** (JSON).
+- CLI/Daten-Kopplung: `pct exec 121 -- /usr/local/bin/hermes-life-os-shell -c 'hermes-life-os-tool run log_hydration glasses=3'` → Dashboard-API `entry_count` 0 → **1** (Testdaten danach entfernt, `entry_count` wieder 0); `hermes-life-os-tool list` = 456 Tools.
+- Reboot-Test (`pct reboot 121`): Service wieder `active`, IP unverändert `10.120.1.225`, `GET /` und API wieder **200**, `onboot: 1`.
+- Update-Test (derselbe veröffentlichte One-Liner mit `--update`): **Exit 0**, `mobile patch already present`, Env-Datei-Hash vorher/nachher identisch (`d8f2a5ad…`), Service + HTTP + API grün.
+- Status-Test (`--status` über denselben One-Liner): **Exit 0**; Uninstall-Test (`--uninstall --id 121 --non-interactive`, vor dem finalen Frisch-Install): **Exit 0**, CT inkl. Daten entfernt.
+- UI-Mobile-Check live gegen `http://10.120.1.225:8080` (Playwright/Chromium, `is_mobile`, `has_touch`, DPR 3): **0 Probleme** bei 320/360/375/390/414/430 px (`scrollWidth == innerWidth`, `scrollX == 0`, 0 Überläufer, Select 16 px, `overflow-x: clip`, `overscroll-behavior-x: none`, keine Konsolenfehler); Screenshots 320/390 px geprüft.
+- Hinweis: Der Live-Test hat zwei Bugs aufgedeckt, die vor diesem Nachweis gefixt und neu getestet wurden: `--` als `$0` beim echten `bash -c "$(…)" -- --non-interactive`-Muster sowie fehlendes `/usr/local/bin` im `pct exec`-PATH (Wrapper nutzt jetzt absoluten Pfad + ergänzt PATH).
 
 ## Lizenz
 
