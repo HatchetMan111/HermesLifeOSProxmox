@@ -639,6 +639,12 @@ run_installer_bash_c() { # ECHTES bash -c-Muster: Option wird als $0 geliefert
         bash -c "$(cat "$SCRIPT")" "$arg" > "$CUR_DIR/out.log" 2>&1 )
     echo $?
 }
+run_installer_bash_c_args() { # ECHTES One-Liner-Muster: bash -c "$(…)" -- <args…>
+    ( unshare -rm env -i PATH="$HOSTBIN:/usr/sbin:/usr/bin:/sbin:/bin" \
+        HARNESS_STATE="$HS" HOME=/root TERM=dumb LANG=C.UTF-8 \
+        bash -c "$(cat "$SCRIPT")" "$@" > "$CUR_DIR/out.log" 2>&1 )
+    echo $?
+}
 
 echo "════════════════════════════════════════════════════════════"
 echo " 🧪 HermesLifeOS-Proxmox Harness – $(date +%H:%M:%S)"
@@ -979,6 +985,17 @@ assert_out "Provider  : openrouter (API-Key gesetzt)"
 assert_out "URL       : http://$CT_IP:8080"
 assert_out "Daten     : /var/lib/hermes-life-os/.hermes/life-os"
 assert_out "Konfig    : /etc/hermes-life-os/hermes-life-os.env"
+
+t "bash -c-Muster: -- als \$0 + --status als \$1"
+reset_state
+seed_ct
+ec=$(run_installer_bash_c_args -- --status); assert_exit 0 "$ec"
+assert_out "Status Hermes Life OS"
+
+t "bash -c-Muster: -- als \$0 + --non-interactive (volles Install)"
+reset_state
+ec=$(run_installer_bash_c_args -- --non-interactive); assert_exit 0 "$ec"
+assert_out "Hermes Life OS 1.64.0 ist bereit!"
 
 t "Status (gestoppt)"
 reset_state

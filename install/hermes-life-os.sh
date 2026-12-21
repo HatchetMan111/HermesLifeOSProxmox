@@ -210,9 +210,12 @@ need_val() {
 }
 
 parse_args() {
-  # ECHTES bash -c-Muster: Option hinter dem schließenden Anführungszeichen
-  # landet als $0 beim Script – wieder einsortieren.
-  if [[ "${0:-}" == --* ]]; then
+  # ECHTES bash -c-Muster: Optionen hinter dem schließenden Anführungszeichen
+  # landen als $0/$1… beim Script. `--` als $0 ist nur der Trenner und wird
+  # verworfen; eine Option wie `--status` als $0 wird wieder einsortiert.
+  if [[ "${0:-}" == "--" ]]; then
+    :
+  elif [[ "${0:-}" == --* ]]; then
     set -- "$0" "$@"
   fi
 
