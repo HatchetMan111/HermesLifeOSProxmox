@@ -12,6 +12,8 @@
 set -u
 SCRIPT="/home/phil/Proxmox-Scripts/HermesLifeOS-Proxmox/install/hermes-life-os.sh"
 [[ -f "$SCRIPT" ]] || { echo "✘ Installer nicht gefunden: $SCRIPT"; exit 1; }
+REPO="$(cd "$(dirname "$SCRIPT")/.." && pwd)"
+[[ -f "$REPO/dashboard/server.py" ]] || { echo "✘ Dashboard-Backend fehlt: $REPO/dashboard/server.py"; exit 1; }
 
 MK=$(mktemp -d /tmp/hlo-harness.XXXXXX)
 KEEP="${HARNESS_KEEP:-0}"
@@ -22,6 +24,9 @@ INNERBIN="$MK/bin-inner"
 CASES="$MK/cases"
 mkdir -p "$HS" "$HOSTBIN" "$INNERBIN" "$CASES" "$MK/etc" "$MK/var/log" "$MK/root" "$MK/tmp" \
          "$MK/usr/local/bin" "$MK/var/lib" "$MK/opt"
+FIXTURE="$MK/fixture"
+mkdir -p "$FIXTURE/dashboard"
+cp "$REPO/dashboard/server.py" "$FIXTURE/dashboard/server.py"
 
 CT_IP="10.120.5.42"
 MOCK_VERSION="1.64.0"
@@ -134,6 +139,8 @@ ln -sf "$MK/mock-id"         "$INNERBIN/id"
 ln -sf "$MK/mock-useradd"    "$INNERBIN/useradd"
 ln -sf "$MK/mock-chown"      "$INNERBIN/chown"
 ln -sf "$MK/mock-python3"    "$INNERBIN/python3"
+ln -sf "$MK/mock-git"        "$INNERBIN/git"
+ln -sf "$MK/mock-npm"        "$INNERBIN/npm"
 
 # ══════════════════════════ Mock-Binaries ══════════════════════════════════
 cat > "$MK/mock-sleep" <<'EOF'
@@ -384,6 +391,10 @@ case "$url" in
         [[ -f "$HS/host_curl_fail" || -f "$HS/host_api_fail" ]] && exit 7
         echo '{"entry_count":0}'
         exit 0 ;;
+    *"/api/healthz"*)
+        [[ -f "$HS/host_curl_fail" || -f "$HS/host_health_fail" ]] && exit 7
+        echo '{"status":"ok"}'
+        exit 0 ;;
     http://*|https://*)
         [[ -f "$HS/host_curl_fail" ]] && exit 7
         echo "200"; exit 0 ;;
@@ -407,35 +418,44 @@ HS="${HARNESS_STATE:?}"
 MK="$(dirname "$HS")"
 echo "systemctl $*" >> "$HS/calls.log"
 sub="${1:-}"; shift || true
-svc=""
+svc=""; quiet=0
 for a in "$@"; do
     case "$a" in
         hermes-life-os-web.service|hermes-life-os-web) svc="hermes-life-os-web" ;;
+        hermes-life-os-dashboard.service|hermes-life-os-dashboard) svc="hermes-life-os-dashboard" ;;
+        --quiet|-q) quiet=1 ;;
     esac
 done
 case "$sub" in
     daemon-reload) exit 0 ;;
     enable) exit 0 ;;
     restart|start)
-        if [[ "$svc" == "hermes-life-os-web" ]]; then
-            [[ -f "$MK/etc/systemd/system/hermes-life-os-web.service" ]] || { echo "mock: hermes-life-os-web.service fehlt" >&2; exit 1; }
-            [[ -f "$HS/fail_service" ]] && { echo "mock: Start fehlgeschlagen" >&2; exit 1; }
-            touch "$HS/web_active"
+        if [[ -n "$svc" ]]; then
+            [[ -f "$MK/etc/systemd/system/${svc}.service" ]] || { echo "mock: ${svc}.service fehlt" >&2; exit 1; }
+            if [[ "$svc" == "hermes-life-os-web" && -f "$HS/fail_service" ]]; then
+                echo "mock: Start fehlgeschlagen" >&2; exit 1
+            fi
+            if [[ "$svc" == "hermes-life-os-dashboard" && -f "$HS/fail_dashboard" ]]; then
+                echo "mock: Dashboard-Start fehlgeschlagen" >&2; exit 1
+            fi
+            touch "$HS/svc_${svc}_active"
         fi
         exit 0 ;;
     stop)
-        rm -f "$HS/web_active"
+        [[ -n "$svc" ]] && rm -f "$HS/svc_${svc}_active"
         exit 0 ;;
     is-active)
-        quiet=0
-        for a in "$@"; do [[ "$a" == "--quiet" || "$a" == "-q" ]] && quiet=1; done
-        if [[ -f "$HS/web_active" ]]; then
+        if [[ -n "$svc" && -f "$HS/svc_${svc}_active" ]]; then
+            if [[ "$svc" == "hermes-life-os-dashboard" && -f "$HS/inactive_dashboard" ]]; then
+                [[ $quiet -eq 0 ]] && echo inactive
+                exit 3
+            fi
             [[ $quiet -eq 0 ]] && echo active
             exit 0
         fi
         [[ $quiet -eq 0 ]] && echo inactive
         exit 3 ;;
-    status) echo "● hermes-life-os-web.service - Hermes Life OS Web Dashboard (mock)"; exit 0 ;;
+    status) echo "● ${svc:-hermes-life-os-web}.service - Hermes Life OS (mock)"; exit 0 ;;
     *) exit 0 ;;
 esac
 EOF
@@ -545,6 +565,55 @@ fi
 exec /usr/bin/python3 "$@"
 EOF
 
+cat > "$MK/mock-git" <<'EOF'
+#!/usr/bin/env bash
+set -u
+HS="${HARNESS_STATE:?}"
+MK="$(dirname "$HS")"
+echo "git $*" >> "$HS/calls.log"
+dir=""; prev=""
+for a in "$@"; do
+    if [[ "$prev" == "-C" ]]; then dir="$a"; fi
+    prev="$a"
+done
+if [[ -n "$dir" ]]; then
+    # fetch/reset im vorhandenen Checkout: Fixture-Inhalt aktualisieren
+    mkdir -p "$dir/.git" "$dir/dashboard"
+    cp -r "$MK/fixture/dashboard/." "$dir/dashboard/"
+    exit 0
+fi
+case " $* " in
+    *" clone "*)
+        target="${@: -1}"
+        rm -rf "$target"
+        mkdir -p "$target/.git" "$target/dashboard"
+        cp -r "$MK/fixture/dashboard/." "$target/dashboard/"
+        exit 0 ;;
+esac
+exit 0
+EOF
+
+cat > "$MK/mock-npm" <<'EOF'
+#!/usr/bin/env bash
+set -u
+HS="${HARNESS_STATE:?}"
+echo "npm $*" >> "$HS/calls.log"
+case "${1:-}" in
+    ci)
+        mkdir -p node_modules
+        exit 0 ;;
+    run)
+        if [[ "${2:-}" == "build" ]]; then
+            mkdir -p dist/assets
+            printf '<!DOCTYPE html><html lang="de"><head><title>Hermes Life OS</title></head><body><div id="root"></div><script type="module" src="/assets/index-mock.js"></script></body></html>\n' > dist/index.html
+            printf 'console.log("mock");\n' > dist/assets/index-mock.js
+            printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n' > dist/favicon.svg
+        fi
+        exit 0 ;;
+esac
+exit 0
+EOF
+
 chmod +x "$MK"/mock-* 2>/dev/null
 
 # ── Zustands-Helfer ─────────────────────────────────────────────────────────
@@ -558,13 +627,16 @@ reset_state() {
     echo "$MOCK_VERSION" > "$HS/pypi_version"
     echo "200" > "$HS/nextid"
     echo "default" > "$HS/pvesm_mode"
-    rm -f "$HS/user_created" "$HS/web_active" "$HS/pip_calls.log"
+    rm -f "$HS/user_created" "$HS/pip_calls.log"
+    rm -f "$HS"/svc_*_active
 }
 
 ENV_PATH="$MK/etc/hermes-life-os/hermes-life-os.env"
 UNIT_PATH="$MK/etc/systemd/system/hermes-life-os-web.service"
+DASHBOARD_UNIT_PATH="$MK/etc/systemd/system/hermes-life-os-dashboard.service"
 DATA_PATH="$MK/var/lib/hermes-life-os"
 APP_PATH="$MK/opt/hermes-life-os"
+DASHBOARD_DIR_PATH="$APP_PATH/dashboard"
 VENV_PATH="$APP_PATH/.venv"
 SHELL_PATH="$MK/usr/local/bin/hermes-life-os-shell"
 CLI_PATH="$MK/usr/local/bin/hermes-life-os"
@@ -580,8 +652,12 @@ TEMPLATE=local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst
 ARGS=--hostname hermes-life-os --cores 1 --memory 1024 --swap 512 --rootfs local-lvm:4 --net0 name=eth0,bridge=vmbr0,ip=dhcp --unprivileged 1 --features nesting=1,keyctl=1 --onboot 1 --start 1 --description Hermes
 EOF
     mkdir -p "$MK/etc/hermes-life-os" "$MK/etc/systemd/system" "$DATA_PATH/.hermes/life-os" \
-             "$MK/usr/local/bin" "$VENV_PATH/bin" "$(dirname "$DASH_PATH")" "$MK/root"
-    touch "$HS/user_created" "$HS/web_active" "$HS/templates/debian-12-standard_12.12-1_amd64.tar.zst"
+             "$MK/usr/local/bin" "$VENV_PATH/bin" "$(dirname "$DASH_PATH")" "$MK/root" \
+             "$DASHBOARD_DIR_PATH/dist" "$APP_PATH/ui-src/.git" "$APP_PATH/ui-src/dashboard"
+    touch "$HS/user_created" "$HS/svc_hermes-life-os-web_active" "$HS/svc_hermes-life-os-dashboard_active" \
+          "$HS/templates/debian-12-standard_12.12-1_amd64.tar.zst"
+    cp "$FIXTURE/dashboard/server.py" "$DASHBOARD_DIR_PATH/server.py"
+    printf '<!DOCTYPE html><html><body>seed</body></html>\n' > "$DASHBOARD_DIR_PATH/dist/index.html"
     cat > "$ENV_PATH" <<EOF
 # Hermes Life OS – Seed
 HOME=$DATA_PATH
@@ -592,10 +668,17 @@ EOF
     chmod 600 "$ENV_PATH"
     cat > "$UNIT_PATH" <<EOF
 [Unit]
-Description=Hermes Life OS Web Dashboard (seed)
+Description=Hermes Life OS Upstream Dashboard (seed)
 
 [Service]
-ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 0.0.0.0 --port 8080
+ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 127.0.0.1 --port 18090
+EOF
+    cat > "$DASHBOARD_UNIT_PATH" <<EOF
+[Unit]
+Description=Hermes Life OS Modern Dashboard (seed)
+
+[Service]
+ExecStart=$VENV_PATH/bin/python $DASHBOARD_DIR_PATH/server.py --host 0.0.0.0 --port 8080 --upstream http://127.0.0.1:18090
 EOF
     cat > "$CLI_PATH" <<'EOF'
 #!/usr/bin/env bash
@@ -678,6 +761,12 @@ reset_state
 ec=$(run_installer --non-interactive --port abc); assert_exit 1 "$ec"
 assert_out "--port muss zwischen 1 und 65535"
 
+t "Reservierter Port 18090 (internes Upstream-Dashboard)"
+reset_state
+ec=$(run_installer --non-interactive --port 18090); assert_exit 1 "$ec"
+assert_out "--port 18090 ist für das interne Upstream-Dashboard reserviert"
+assert_no_calls "pct create"
+
 t "Ungültige CPU/RAM/Disk-Werte"
 reset_state
 ec=$(run_installer --non-interactive --cores 0); assert_exit 1 "$ec"
@@ -723,9 +812,11 @@ ec=$(run_installer --non-interactive); assert_exit 0 "$ec"
 assert_out "Aktuelle PyPI-Version: 1.64.0"
 assert_out "Template: local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
 assert_out "Container-IP: $CT_IP"
-assert_out "Service hermes-life-os-web ist aktiv"
+assert_out "Service hermes-life-os-web (intern) ist aktiv"
+assert_out "Service hermes-life-os-dashboard ist aktiv"
 assert_out "Dashboard antwortet (http://$CT_IP:8080/)"
 assert_out "Dashboard-API liefert Daten (http://$CT_IP:8080/api/dashboard-data)"
+assert_out "Health-Endpunkt antwortet (http://$CT_IP:8080/api/healthz)"
 assert_out "Hermes Life OS 1.64.0 ist bereit!"
 assert_out "URL          : http://$CT_IP:8080"
 assert_out "Container    : 200 (hermes-life-os) – running"
@@ -749,12 +840,17 @@ assert_fcontains "$HS/ct_200.create" "--features nesting=1,keyctl=1"
 assert_fcontains "$HS/ct_200.create" "--onboot 1"
 assert_fcontains "$HS/ct_200.create" "--start 1"
 assert_fcontains "$HS/ct_200.create" "--password "
-assert_calls 1 "apt-get install -y -qq ca-certificates curl python3 python3-venv"
+assert_calls 1 "apt-get install -y -qq ca-certificates curl git nodejs npm python3 python3-venv"
 assert_calls 1 "useradd --system --user-group --home-dir $DATA_PATH --create-home --shell /usr/sbin/nologin hermes-life-os"
 assert_calls 1 "pip install --quiet --disable-pip-version-check --upgrade hermes-life-os[web,encryption]==1.64.0"
+assert_calls 1 "git clone --depth 1 --branch main https://github.com/HatchetMan111/HermesLifeOSProxmox $APP_PATH/ui-src"
+assert_calls 1 "npm ci --no-audit --no-fund"
+assert_calls 1 "npm run build"
 assert_calls 1 "systemctl daemon-reload"
 assert_calls 1 "systemctl enable hermes-life-os-web.service"
+assert_calls 1 "systemctl enable hermes-life-os-dashboard.service"
 assert_calls 1 "systemctl restart hermes-life-os-web.service"
+assert_calls 1 "systemctl restart hermes-life-os-dashboard.service"
 assert_file "$ENV_PATH"
 assert_perm "$ENV_PATH" 600
 assert_fcontains "$ENV_PATH" "# Hermes Life OS – Konfiguration"
@@ -767,12 +863,27 @@ assert_fcontains "$UNIT_PATH" "Group=hermes-life-os"
 assert_fcontains "$UNIT_PATH" "WorkingDirectory=$APP_PATH"
 assert_fcontains "$UNIT_PATH" "Environment=HOME=$DATA_PATH"
 assert_fcontains "$UNIT_PATH" "EnvironmentFile=-$ENV_PATH"
-assert_fcontains "$UNIT_PATH" "ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 0.0.0.0 --port 8080"
+assert_fcontains "$UNIT_PATH" "ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 127.0.0.1 --port 18090"
 assert_fcontains "$UNIT_PATH" "Restart=always"
 assert_fcontains "$UNIT_PATH" "ProtectSystem=strict"
 assert_fcontains "$UNIT_PATH" "ProtectHome=true"
 assert_fcontains "$UNIT_PATH" "ReadWritePaths=$DATA_PATH"
 assert_fcontains "$UNIT_PATH" "WantedBy=multi-user.target"
+assert_file "$DASHBOARD_UNIT_PATH"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "User=hermes-life-os"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "Group=hermes-life-os"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "WorkingDirectory=$DASHBOARD_DIR_PATH"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "Environment=HOME=$DATA_PATH"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "EnvironmentFile=-$ENV_PATH"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "After=network-online.target hermes-life-os-web.service"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "ExecStart=$VENV_PATH/bin/python $DASHBOARD_DIR_PATH/server.py --host 0.0.0.0 --port 8080 --upstream http://127.0.0.1:18090"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "Restart=always"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "ReadWritePaths=$DATA_PATH"
+assert_file "$DASHBOARD_DIR_PATH/server.py"
+assert_fcontains "$DASHBOARD_DIR_PATH/server.py" "/api/healthz"
+assert_file "$DASHBOARD_DIR_PATH/dist/index.html"
+assert_file "$DASHBOARD_DIR_PATH/dist/assets/index-mock.js"
+assert_no_file "$APP_PATH/ui-src/dashboard/node_modules"
 assert_file "$DASH_PATH"
 assert_fcontains "$DASH_PATH" "/* hermes-life-os-proxmox: mobile + overflow patch */"
 assert_fcontains "$DASH_PATH" "font-size: 16px; min-height: 40px;"
@@ -978,9 +1089,9 @@ t "Status (seeded)"
 reset_state
 seed_ct
 ec=$(run_installer --status --non-interactive); assert_exit 0 "$ec"
-assert_out "Status Hermes Life OS – Installer v1.0.0"
+assert_out "Status Hermes Life OS – Installer v1.1.0"
 assert_out "Container : 200 (hermes-life-os) – running"
-assert_out "Service   : active"
+assert_out "Service   : active (web + dashboard)"
 assert_out "Version   : hermes-life-os 1.64.0"
 assert_out "Provider  : openrouter (API-Key gesetzt)"
 assert_out "URL       : http://$CT_IP:8080"
@@ -1027,15 +1138,21 @@ reset_state
 seed_ct
 ec=$(run_installer --update --non-interactive); assert_exit 0 "$ec"
 assert_out "Aktuelle PyPI-Version: 1.64.0"
-assert_out "Service hermes-life-os-web ist aktiv"
+assert_out "Service hermes-life-os-web (intern) ist aktiv"
+assert_out "Service hermes-life-os-dashboard ist aktiv"
 assert_out "Dashboard antwortet (http://$CT_IP:8080/)"
+assert_out "Health-Endpunkt antwortet (http://$CT_IP:8080/api/healthz)"
 assert_out "Update abgeschlossen"
 assert_calls 1 "pip install --quiet --disable-pip-version-check --upgrade hermes-life-os[web,encryption]==1.64.0"
+assert_calls 1 "npm ci --no-audit --no-fund"
+assert_calls 1 "npm run build"
+assert_calls 1 "systemctl restart hermes-life-os-dashboard.service"
 assert_no_calls "pct create"
 assert_fcontains "$ENV_PATH" "OPENROUTER_API_KEY=seedkey1234567890"
 assert_fcontains "$ENV_PATH" "LIFE_OS_PROVIDER=openrouter"
 assert_perm "$ENV_PATH" 600
-assert_fcontains "$UNIT_PATH" "ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 0.0.0.0 --port 8080"
+assert_fcontains "$UNIT_PATH" "ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 127.0.0.1 --port 18090"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "ExecStart=$VENV_PATH/bin/python $DASHBOARD_DIR_PATH/server.py --host 0.0.0.0 --port 8080 --upstream http://127.0.0.1:18090"
 assert_fcontains "$DASH_PATH" "/* hermes-life-os-proxmox: mobile + overflow patch */"
 assert_fcount "$DASH_PATH" "/* hermes-life-os-proxmox: mobile + overflow patch */" 1
 
@@ -1069,10 +1186,11 @@ t "Update behält Custom-Port 9090 bei"
 reset_state
 seed_ct
 sed -i 's/^HERMES_LIFE_OS_PORT=.*/HERMES_LIFE_OS_PORT=9090/' "$ENV_PATH"
-sed -i 's/--port 8080/--port 9090/' "$UNIT_PATH"
+sed -i 's/--port 8080/--port 9090/' "$UNIT_PATH" "$DASHBOARD_UNIT_PATH"
 ec=$(run_installer --update --non-interactive); assert_exit 0 "$ec"
 assert_calls 1 "http://$CT_IP:9090/"
-assert_fcontains "$UNIT_PATH" "ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 0.0.0.0 --port 9090"
+assert_fcontains "$UNIT_PATH" "ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 127.0.0.1 --port 18090"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "ExecStart=$VENV_PATH/bin/python $DASHBOARD_DIR_PATH/server.py --host 0.0.0.0 --port 9090 --upstream http://127.0.0.1:18090"
 assert_fcontains "$ENV_PATH" "HERMES_LIFE_OS_PORT=9090"
 assert_out "URL          : http://$CT_IP:9090"
 
@@ -1123,6 +1241,48 @@ assert_out "Abgebrochen – nichts gelöscht"
 assert_no_calls "pct destroy"
 
 # ════════════════ J. Fehlerkette & Diagnose ════════════════
+t "Dashboard-Service-Start-Fehler zeigt Fehlerkette"
+reset_state
+touch "$HS/fail_dashboard"
+ec=$(run_installer --non-interactive); assert_exit 1 "$ec"
+assert_out "mock: Dashboard-Start fehlgeschlagen"
+assert_out "FEHLER in Zeile"
+assert_out "Phase     : Setup im Container"
+assert_out "hermes-life-os-dashboard.service"
+
+t "Dashboard-Service inaktiv → Verifikation schlägt fehl"
+reset_state
+touch "$HS/inactive_dashboard"
+ec=$(run_installer --non-interactive); assert_exit 1 "$ec"
+assert_out "Service hermes-life-os-web (intern) ist aktiv"
+assert_out "Service hermes-life-os-dashboard ist NICHT aktiv"
+assert_out "Installation unvollständig"
+assert_out "Phase     : Verifikation"
+assert_out "hermes-life-os-dashboard.service"
+
+t "Health-Endpunkt-Fehler bricht Verifikation ab"
+reset_state
+touch "$HS/host_health_fail"
+ec=$(run_installer --non-interactive); assert_exit 1 "$ec"
+assert_out "Health-Endpunkt antwortet nicht wie erwartet (http://$CT_IP:8080/api/healthz)"
+assert_out "Phase     : Verifikation"
+
+t "Install mit Custom-Port 9090 (Upstream bleibt intern 18090)"
+reset_state
+ec=$(run_installer --non-interactive --port 9090); assert_exit 0 "$ec"
+assert_fcontains "$DASHBOARD_UNIT_PATH" "ExecStart=$VENV_PATH/bin/python $DASHBOARD_DIR_PATH/server.py --host 0.0.0.0 --port 9090 --upstream http://127.0.0.1:18090"
+assert_fcontains "$UNIT_PATH" "ExecStart=$VENV_PATH/bin/hermes-life-os-web --host 127.0.0.1 --port 18090"
+assert_fcontains "$ENV_PATH" "HERMES_LIFE_OS_PORT=9090"
+assert_out "Dashboard antwortet (http://$CT_IP:9090/)"
+assert_out "URL          : http://$CT_IP:9090"
+
+t "Status zeigt Teilausfall (Dashboard gestoppt)"
+reset_state
+seed_ct
+rm -f "$HS/svc_hermes-life-os-dashboard_active"
+ec=$(run_installer --status --non-interactive); assert_exit 0 "$ec"
+assert_out "Service   : web=active, dashboard=inactive"
+
 t "Service-Start-Fehler zeigt Fehlerkette"
 reset_state
 touch "$HS/fail_service"

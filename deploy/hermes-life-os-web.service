@@ -1,5 +1,5 @@
 [Unit]
-Description=Hermes Life OS Web Dashboard
+Description=Hermes Life OS Upstream Dashboard (intern)
 Documentation=https://github.com/Lethe044/hermes-life-os
 After=network-online.target
 Wants=network-online.target
@@ -13,8 +13,8 @@ Environment=HOME=/var/lib/hermes-life-os
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=-/etc/hermes-life-os/hermes-life-os.env
-# Der Installer ersetzt 8080 durch --port, falls abweichend gewählt:
-ExecStart=/opt/hermes-life-os/.venv/bin/hermes-life-os-web --host 0.0.0.0 --port 8080
+# Nur intern – öffentlich ist hermes-life-os-dashboard auf Port 8080:
+ExecStart=/opt/hermes-life-os/.venv/bin/hermes-life-os-web --host 127.0.0.1 --port 18090
 Restart=always
 RestartSec=3
 NoNewPrivileges=true

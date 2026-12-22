@@ -11,8 +11,11 @@
 #
 #  Architektur im Container: Python-venv unter /opt/hermes-life-os/.venv mit
 #  dem PyPI-Paket hermes-life-os[web,encryption], Systemuser hermes-life-os,
-#  systemd-Service hermes-life-os-web auf 0.0.0.0:8080 (Dashboard, kein Login),
-#  CLI-Symlinks + Env-Wrapper hermes-life-os-shell in /usr/local/bin.
+#  modernes React/Vite-Dashboard (eigenes Frontend + Flask-Proxy) als
+#  systemd-Service hermes-life-os-dashboard auf 0.0.0.0:8080 (kein Login);
+#  das Upstream-Dashboard hermes-life-os-web lauscht nur intern auf
+#  127.0.0.1:18090. CLI-Symlinks + Env-Wrapper hermes-life-os-shell in
+#  /usr/local/bin.
 #  LLM-Provider (optional): Ollama / OpenAI / Anthropic / OpenRouter über
 #  /etc/hermes-life-os/hermes-life-os.env (0600) oder --provider/--api-key.
 #  Ohne LLM funktionieren Tool-CLI und Dashboard vollständig.
@@ -31,7 +34,7 @@
 set -Eeuo pipefail
 
 # ── Defaults ────────────────────────────────────────────────────────────────
-INSTALLER_VERSION="1.0.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
+INSTALLER_VERSION="1.1.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
 APP_NAME="Hermes Life OS"
 APP_SLUG="hermes-life-os"
 APP_PORT="${PORT:-8080}"
@@ -48,6 +51,8 @@ APP_VERSION="${VERSION:-}"   # optionaler Pin, z. B. 1.64.0
 
 ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HermesLifeOSProxmox/main/install/hermes-life-os.sh)"'
 REPO_URL="https://github.com/HatchetMan111/HermesLifeOSProxmox"
+REPO_BRANCH="main"
+UPSTREAM_PORT="18090"   # reserviert für das interne Upstream-Dashboard (nur 127.0.0.1)
 
 # Container
 CT_ID="${CTID:-}"             # leer = automatisch (nächste freie ID)
@@ -153,6 +158,8 @@ on_error() {
         if pct status "$CT_ID" 2>/dev/null | grep -q running; then
           pct exec "$CT_ID" -- systemctl status hermes-life-os-web.service --no-pager -l 2>&1 || true
           pct exec "$CT_ID" -- journalctl -u hermes-life-os-web.service -n 30 --no-pager 2>&1 || true
+          pct exec "$CT_ID" -- systemctl status hermes-life-os-dashboard.service --no-pager -l 2>&1 || true
+          pct exec "$CT_ID" -- journalctl -u hermes-life-os-dashboard.service -n 30 --no-pager 2>&1 || true
         fi
       fi
     fi
@@ -327,6 +334,9 @@ validate_flag_values() {
     || die "--rootfs muss zwischen 1 und 1024 GB liegen (ist '${CT_ROOTFS}')."
   is_uint "$APP_PORT" && ((APP_PORT >= 1 && APP_PORT <= 65535)) \
     || die "--port muss zwischen 1 und 65535 liegen (ist '${APP_PORT}')."
+  if [[ "$APP_PORT" == "$UPSTREAM_PORT" ]]; then
+    die "--port ${APP_PORT} ist für das interne Upstream-Dashboard reserviert – bitte einen anderen Port wählen."
+  fi
   [[ "$UNPRIV" == "1" || "$UNPRIV" == "0" ]] || die "UNPRIV muss 0 oder 1 sein."
 
   if [[ -n "$CT_IP" ]]; then
@@ -632,7 +642,8 @@ write_inner_script() {
 # Hermes Life OS – In-Container-Setup (idempotent – sicher für Update & Re-Run)
 # Variablen via env: HLO_MODE=install|update, HLO_VERSION, HLO_PORT,
 #   HLO_PROVIDER, HLO_API_KEY, HLO_OLLAMA_HOST,
-#   HLO_PROVIDER_SET, HLO_API_KEY_SET, HLO_OLLAMA_SET (jeweils 0|1)
+#   HLO_PROVIDER_SET, HLO_API_KEY_SET, HLO_OLLAMA_SET (jeweils 0|1),
+#   HLO_REPO_URL, HLO_REPO_BRANCH, HLO_UPSTREAM_PORT
 # =============================================================================
 set -Eeuo pipefail
 
@@ -645,15 +656,22 @@ OLLAMA_HOST_OPT="${HLO_OLLAMA_HOST:-}"
 PROVIDER_SET="${HLO_PROVIDER_SET:-0}"
 API_KEY_SET="${HLO_API_KEY_SET:-0}"
 OLLAMA_SET="${HLO_OLLAMA_SET:-0}"
+REPO_URL="${HLO_REPO_URL:-https://github.com/HatchetMan111/HermesLifeOSProxmox}"
+REPO_BRANCH="${HLO_REPO_BRANCH:-main}"
+UPSTREAM_PORT="${HLO_UPSTREAM_PORT:-18090}"
 
 APP_DIR="/opt/hermes-life-os"
 VENV_DIR="${APP_DIR}/.venv"
+UI_SRC_DIR="${APP_DIR}/ui-src"
+UI_DIR="${APP_DIR}/dashboard"
 ENV_DIR="/etc/hermes-life-os"
 ENV_FILE="${ENV_DIR}/hermes-life-os.env"
 DATA_HOME="/var/lib/hermes-life-os"
 SERVICE_USER="hermes-life-os"
 SERVICE_NAME="hermes-life-os-web"
+DASHBOARD_SERVICE="hermes-life-os-dashboard"
 UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+DASHBOARD_UNIT="/etc/systemd/system/${DASHBOARD_SERVICE}.service"
 SPEC="hermes-life-os[web,encryption]"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -661,9 +679,9 @@ msg() { printf '[setup] %s\n' "$*"; }
 fail() { printf '[setup] FEHLER: %s\n' "$*" >&2; exit 1; }
 trap 'printf "[setup] FEHLER in Zeile %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
-msg "Installiere Basis-Pakete (python3, venv, curl) ..."
+msg "Installiere Basis-Pakete (python3, venv, curl, git, nodejs, npm) ..."
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl python3 python3-venv
+apt-get install -y -qq ca-certificates curl git nodejs npm python3 python3-venv
 
 msg "Lege Systemuser ${SERVICE_USER} und Verzeichnisse an ..."
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
@@ -713,6 +731,26 @@ if marker not in s:
 else:
     print("mobile patch already present")
 PYEOF
+
+msg "Baue modernes Dashboard (React/Vite) aus ${REPO_URL} ..."
+if [[ -d "${UI_SRC_DIR}/.git" ]]; then
+  git -C "$UI_SRC_DIR" fetch --depth 1 origin "$REPO_BRANCH"
+  git -C "$UI_SRC_DIR" reset --hard "origin/${REPO_BRANCH}"
+else
+  rm -rf "$UI_SRC_DIR"
+  git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$UI_SRC_DIR"
+fi
+[[ -f "${UI_SRC_DIR}/dashboard/server.py" ]] || fail "dashboard/server.py fehlt im Installer-Repo (${REPO_URL})."
+( cd "${UI_SRC_DIR}/dashboard" && npm_config_cache=/tmp/hlo-npm-cache npm ci --no-audit --no-fund && npm_config_cache=/tmp/hlo-npm-cache npm run build )
+[[ -f "${UI_SRC_DIR}/dashboard/dist/index.html" ]] || fail "Frontend-Build hat kein dist/index.html erzeugt."
+rm -rf "$UI_DIR"
+mkdir -p "$UI_DIR"
+cp "${UI_SRC_DIR}/dashboard/server.py" "${UI_DIR}/server.py"
+cp -r "${UI_SRC_DIR}/dashboard/dist" "${UI_DIR}/dist"
+chown -R root:root "$UI_DIR"
+chmod -R a+rX "$UI_DIR"
+rm -rf "${UI_SRC_DIR}/dashboard/node_modules" /tmp/hlo-npm-cache
+msg "Dashboard gebaut (${UI_DIR}/dist)."
 
 env_set() { # <key> <value> – ersetzt/ergänzt KEY=… in ENV_FILE
   local k=$1 v=$2 tmp
@@ -772,10 +810,10 @@ env_set HERMES_LIFE_OS_PORT "$PORT"
 chown "$SERVICE_USER:$SERVICE_USER" "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 
-msg "Schreibe systemd-Unit ${SERVICE_NAME}.service ..."
+msg "Schreibe systemd-Unit ${SERVICE_NAME}.service (nur intern, 127.0.0.1:${UPSTREAM_PORT}) ..."
 cat > "$UNIT_FILE" <<UNITEOF
 [Unit]
-Description=Hermes Life OS Web Dashboard
+Description=Hermes Life OS Upstream Dashboard (intern)
 Documentation=https://github.com/Lethe044/hermes-life-os
 After=network-online.target
 Wants=network-online.target
@@ -789,7 +827,7 @@ Environment=HOME=${DATA_HOME}
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=-${ENV_FILE}
-ExecStart=${VENV_DIR}/bin/hermes-life-os-web --host 0.0.0.0 --port ${PORT}
+ExecStart=${VENV_DIR}/bin/hermes-life-os-web --host 127.0.0.1 --port ${UPSTREAM_PORT}
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
@@ -801,6 +839,36 @@ ReadWritePaths=${DATA_HOME}
 [Install]
 WantedBy=multi-user.target
 UNITEOF
+
+msg "Schreibe systemd-Unit ${DASHBOARD_SERVICE}.service (modernes UI, 0.0.0.0:${PORT}) ..."
+cat > "$DASHBOARD_UNIT" <<DASHUNITEOF
+[Unit]
+Description=Hermes Life OS Modern Dashboard (React UI + API-Proxy)
+Documentation=${REPO_URL}
+After=network-online.target hermes-life-os-web.service
+Wants=network-online.target hermes-life-os-web.service
+
+[Service]
+Type=simple
+User=${SERVICE_USER}
+Group=${SERVICE_USER}
+WorkingDirectory=${UI_DIR}
+Environment=HOME=${DATA_HOME}
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-${ENV_FILE}
+ExecStart=${VENV_DIR}/bin/python ${UI_DIR}/server.py --host 0.0.0.0 --port ${PORT} --upstream http://127.0.0.1:${UPSTREAM_PORT}
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=${DATA_HOME}
+
+[Install]
+WantedBy=multi-user.target
+DASHUNITEOF
 
 msg "Lege CLI-Symlinks und Env-Wrapper an ..."
 for b in "${VENV_DIR}"/bin/hermes-life-os*; do
@@ -825,10 +893,12 @@ exec /bin/bash "$@"
 SHELLEOF
 chmod 0755 /usr/local/bin/hermes-life-os-shell
 
-msg "Aktiviere und starte Dienst ..."
+msg "Aktiviere und starte Dienste ..."
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}.service" >/dev/null 2>&1 || true
+systemctl enable "${DASHBOARD_SERVICE}.service" >/dev/null 2>&1 || true
 systemctl restart "${SERVICE_NAME}.service"
+systemctl restart "${DASHBOARD_SERVICE}.service"
 msg "Setup abgeschlossen (Modus: ${MODE})."
 INNEREOF
 }
@@ -851,6 +921,9 @@ run_inner() { # <mode>
     HLO_PROVIDER_SET="$p" \
     HLO_API_KEY_SET="$a" \
     HLO_OLLAMA_SET="$o" \
+    HLO_REPO_URL="$REPO_URL" \
+    HLO_REPO_BRANCH="$REPO_BRANCH" \
+    HLO_UPSTREAM_PORT="$UPSTREAM_PORT" \
     bash /root/setup-inner.sh
 }
 
@@ -911,18 +984,23 @@ verify_install() {
   CURRENT_STAGE="Verifikation"
   detect_effective_port
 
-  local svc_ok=0 http_ok=0 api_ok=0 i base url
+  local web_ok=0 dash_ok=0 http_ok=0 api_ok=0 health_ok=0 i base url
   for ((i = 1; i <= 15; i++)); do
-    if pct exec "$CT_ID" -- systemctl is-active --quiet hermes-life-os-web.service; then
-      svc_ok=1
-      break
-    fi
+    web_ok=0; dash_ok=0
+    if pct exec "$CT_ID" -- systemctl is-active --quiet hermes-life-os-web.service; then web_ok=1; fi
+    if pct exec "$CT_ID" -- systemctl is-active --quiet hermes-life-os-dashboard.service; then dash_ok=1; fi
+    ((web_ok && dash_ok)) && break
     sleep 1
   done
-  if ((svc_ok)); then
-    ok "Service hermes-life-os-web ist aktiv"
+  if ((web_ok)); then
+    ok "Service hermes-life-os-web (intern) ist aktiv"
   else
     err "Service hermes-life-os-web ist NICHT aktiv"
+  fi
+  if ((dash_ok)); then
+    ok "Service hermes-life-os-dashboard ist aktiv"
+  else
+    err "Service hermes-life-os-dashboard ist NICHT aktiv"
   fi
 
   base="http://${CT_IP_ADDR}:${EFFECTIVE_PORT}"
@@ -953,13 +1031,28 @@ verify_install() {
     err "Dashboard-API antwortet nicht wie erwartet (${base}/api/dashboard-data)"
   fi
 
-  if ((svc_ok && http_ok && api_ok)); then
+  for ((i = 1; i <= 5; i++)); do
+    if curl -fsS --max-time 5 "${base}/api/healthz" 2>/dev/null | grep -qE '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+      health_ok=1
+      break
+    fi
+    sleep 1
+  done
+  if ((health_ok)); then
+    ok "Health-Endpunkt antwortet (${base}/api/healthz)"
+  else
+    err "Health-Endpunkt antwortet nicht wie erwartet (${base}/api/healthz)"
+  fi
+
+  if ((web_ok && dash_ok && http_ok && api_ok && health_ok)); then
     return 0
   fi
 
   info "---- Diagnose ----"
   pct exec "$CT_ID" -- systemctl status hermes-life-os-web.service --no-pager -l 2>&1 || true
   pct exec "$CT_ID" -- journalctl -u hermes-life-os-web.service -n 50 --no-pager 2>&1 || true
+  pct exec "$CT_ID" -- systemctl status hermes-life-os-dashboard.service --no-pager -l 2>&1 || true
+  pct exec "$CT_ID" -- journalctl -u hermes-life-os-dashboard.service -n 50 --no-pager 2>&1 || true
   die "Installation unvollständig – siehe Ausgabe oben."
 }
 
@@ -984,7 +1077,7 @@ summary() {
   printf '\n'
   ok "${APP_NAME} ${RESOLVED_VERSION} ist bereit!"
   printf '  URL          : %s%s%s\n' "$GN" "$url" "$CL"
-  printf '  Dashboard    : read-only Web-UI, KEIN Login – nur im LAN betreiben\n'
+  printf '  Dashboard    : modernes React-Dashboard, read-only, KEIN Login – nur im LAN betreiben\n'
   printf '  Version      : %s\n' "${RESOLVED_VERSION:-unbekannt}"
   printf '  Container    : %s (%s) – %s\n' "$CT_ID" "$hn" "$(pct status "$CT_ID" 2>/dev/null | awk '{print $2}' || true)"
   printf '  IP           : %s\n' "$CT_IP_ADDR"
@@ -999,7 +1092,7 @@ summary() {
   fi
   printf '  Update       : %s --update\n' "$ONE_LINER"
   printf '  Status       : %s --status\n' "$ONE_LINER"
-  printf '  Logs         : pct exec %s -- journalctl -u hermes-life-os-web -f\n' "$CT_ID"
+  printf '  Logs         : pct exec %s -- journalctl -u hermes-life-os-dashboard -f\n' "$CT_ID"
   printf '  Konsole      : pct enter %s\n' "$CT_ID"
 }
 
@@ -1145,7 +1238,7 @@ do_status() {
   CURRENT_STAGE="Status"
   resolve_existing_ct
 
-  local st cfg hn cores mem rootfs disk ip svc ver port url
+  local st cfg hn cores mem rootfs disk ip svc svc_web svc_dash ver port url
   st=$(pct status "$CT_ID" 2>/dev/null | awk '{print $2}' || true)
   cfg=$(pct config "$CT_ID" 2>/dev/null || true)
   hn=$(printf '%s\n' "$cfg" | awk -F': ' '/^hostname:/ {print $2; exit}')
@@ -1170,7 +1263,13 @@ do_status() {
   CT_IP_ADDR="$ip"
   detect_effective_port
   detect_provider_state
-  svc=$(pct exec "$CT_ID" -- systemctl is-active hermes-life-os-web.service 2>/dev/null | head -n1 || true)
+  svc_web=$(pct exec "$CT_ID" -- systemctl is-active hermes-life-os-web.service 2>/dev/null | head -n1 || true)
+  svc_dash=$(pct exec "$CT_ID" -- systemctl is-active hermes-life-os-dashboard.service 2>/dev/null | head -n1 || true)
+  if [[ "$svc_web" == "active" && "$svc_dash" == "active" ]]; then
+    svc="active (web + dashboard)"
+  else
+    svc="web=${svc_web:-unbekannt}, dashboard=${svc_dash:-unbekannt}"
+  fi
   ver=$(pct exec "$CT_ID" -- /usr/local/bin/hermes-life-os --version 2>/dev/null | head -n1 || true)
   port="$EFFECTIVE_PORT"
   url="http://${ip}:${port}"
@@ -1183,7 +1282,7 @@ do_status() {
   printf '  Daten     : /var/lib/hermes-life-os/.hermes/life-os\n'
   printf '  Konfig    : /etc/hermes-life-os/hermes-life-os.env\n'
   printf '  Update    : %s --update --id %s\n' "$ONE_LINER" "$CT_ID"
-  printf '  Logs      : pct exec %s -- journalctl -u hermes-life-os-web -f\n' "$CT_ID"
+  printf '  Logs      : pct exec %s -- journalctl -u hermes-life-os-dashboard -f\n' "$CT_ID"
   return 0
 }
 
