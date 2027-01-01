@@ -677,6 +677,7 @@ DASHBOARD_UNIT="/etc/systemd/system/${DASHBOARD_SERVICE}.service"
 SPEC="hermes-life-os[web,encryption]"
 
 export DEBIAN_FRONTEND=noninteractive
+export PIP_NO_CACHE_DIR=1
 msg() { printf '[setup] %s\n' "$*"; }
 fail() { printf '[setup] FEHLER: %s\n' "$*" >&2; exit 1; }
 trap 'printf "[setup] FEHLER in Zeile %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
@@ -764,6 +765,8 @@ cp -r "${UI_SRC_DIR}/dashboard/dist" "${UI_DIR}/dist"
 chown -R root:root "$UI_DIR"
 chmod -R a+rX "$UI_DIR"
 rm -rf "${UI_SRC_DIR}/dashboard/node_modules" /tmp/hlo-npm-cache
+# Build-Caches entfernen – hält den Container auch auf engen Hosts klein.
+rm -rf /root/.cache /var/lib/apt/lists/* /var/cache/apt/archives/*.deb 2>/dev/null || true
 msg "Dashboard gebaut (${UI_DIR}/dist)."
 
 env_set() { # <key> <value> – ersetzt/ergänzt KEY=… in ENV_FILE
