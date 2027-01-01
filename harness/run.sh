@@ -26,7 +26,8 @@ mkdir -p "$HS" "$HOSTBIN" "$INNERBIN" "$CASES" "$MK/etc" "$MK/var/log" "$MK/root
          "$MK/usr/local/bin" "$MK/var/lib" "$MK/opt"
 FIXTURE="$MK/fixture"
 mkdir -p "$FIXTURE/dashboard"
-cp "$REPO/dashboard/server.py" "$FIXTURE/dashboard/server.py"
+cp "$REPO"/dashboard/*.py "$FIXTURE/dashboard/"
+cp -r "$REPO/dashboard/public" "$FIXTURE/dashboard/public"
 
 CT_IP="10.120.5.42"
 MOCK_VERSION="1.64.0"
@@ -395,6 +396,14 @@ case "$url" in
         [[ -f "$HS/host_curl_fail" || -f "$HS/host_health_fail" ]] && exit 7
         echo '{"status":"ok"}'
         exit 0 ;;
+    *"/manifest.webmanifest"*)
+        [[ -f "$HS/host_curl_fail" || -f "$HS/host_pwa_fail" ]] && exit 7
+        echo '{"start_url":"/","display":"standalone","name":"Hermes Life OS"}'
+        exit 0 ;;
+    *"/sw.js"*)
+        [[ -f "$HS/host_curl_fail" || -f "$HS/host_pwa_fail" ]] && exit 7
+        echo "self.addEventListener('fetch', () => {});"
+        exit 0 ;;
     http://*|https://*)
         [[ -f "$HS/host_curl_fail" ]] && exit 7
         echo "200"; exit 0 ;;
@@ -608,6 +617,7 @@ case "${1:-}" in
             printf '<!DOCTYPE html><html lang="de"><head><title>Hermes Life OS</title></head><body><div id="root"></div><script type="module" src="/assets/index-mock.js"></script></body></html>\n' > dist/index.html
             printf 'console.log("mock");\n' > dist/assets/index-mock.js
             printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n' > dist/favicon.svg
+            cp -r public/. dist/ 2>/dev/null || true
         fi
         exit 0 ;;
 esac
@@ -745,6 +755,7 @@ assert_out "--provider"
 assert_out "--api-key"
 assert_out "--ollama-host"
 assert_out "--non-interactive"
+assert_out "--yes"
 
 t "Unbekannte Option"
 reset_state
@@ -817,6 +828,8 @@ assert_out "Service hermes-life-os-dashboard ist aktiv"
 assert_out "Dashboard antwortet (http://$CT_IP:8080/)"
 assert_out "Dashboard-API liefert Daten (http://$CT_IP:8080/api/dashboard-data)"
 assert_out "Health-Endpunkt antwortet (http://$CT_IP:8080/api/healthz)"
+assert_out "PWA-Bausteine antworten (manifest.webmanifest + sw.js)"
+assert_out "Container startet automatisch mit (onboot=1)"
 assert_out "Hermes Life OS 1.64.0 ist bereit!"
 assert_out "URL          : http://$CT_IP:8080"
 assert_out "Container    : 200 (hermes-life-os) – running"
@@ -837,6 +850,11 @@ assert_fcontains "$HS/ct_200.create" "--rootfs local-lvm:4"
 assert_fcontains "$HS/ct_200.create" "--net0 name=eth0,bridge=vmbr0,ip=dhcp"
 assert_fcontains "$HS/ct_200.create" "--unprivileged 1"
 assert_fcontains "$HS/ct_200.create" "--features nesting=1,keyctl=1"
+if LC_ALL=C grep -q '[^ -~]' <<< "$(sed -n 's/^ARGS=//p' "$HS/ct_200.create")"; then
+    fail "pct create ARGS enthalten Nicht-ASCII-Zeichen"
+else
+    pass "pct create ARGS sind ASCII-only"
+fi
 assert_fcontains "$HS/ct_200.create" "--onboot 1"
 assert_fcontains "$HS/ct_200.create" "--start 1"
 assert_fcontains "$HS/ct_200.create" "--password "
@@ -881,7 +899,12 @@ assert_fcontains "$DASHBOARD_UNIT_PATH" "Restart=always"
 assert_fcontains "$DASHBOARD_UNIT_PATH" "ReadWritePaths=$DATA_PATH"
 assert_file "$DASHBOARD_DIR_PATH/server.py"
 assert_fcontains "$DASHBOARD_DIR_PATH/server.py" "/api/healthz"
+assert_file "$DASHBOARD_DIR_PATH/lifeos_service.py"
+assert_fcontains "$DASHBOARD_DIR_PATH/lifeos_service.py" "def log_entry"
 assert_file "$DASHBOARD_DIR_PATH/dist/index.html"
+assert_file "$DASHBOARD_DIR_PATH/dist/sw.js"
+assert_file "$DASHBOARD_DIR_PATH/dist/manifest.webmanifest"
+assert_file "$DASHBOARD_DIR_PATH/dist/icons/icon-192.png"
 assert_file "$DASHBOARD_DIR_PATH/dist/assets/index-mock.js"
 assert_no_file "$APP_PATH/ui-src/dashboard/node_modules"
 assert_file "$DASH_PATH"
@@ -1089,7 +1112,7 @@ t "Status (seeded)"
 reset_state
 seed_ct
 ec=$(run_installer --status --non-interactive); assert_exit 0 "$ec"
-assert_out "Status Hermes Life OS – Installer v1.1.0"
+assert_out "Status Hermes Life OS – Installer v1.2.0"
 assert_out "Container : 200 (hermes-life-os) – running"
 assert_out "Service   : active (web + dashboard)"
 assert_out "Version   : hermes-life-os 1.64.0"
@@ -1097,6 +1120,14 @@ assert_out "Provider  : openrouter (API-Key gesetzt)"
 assert_out "URL       : http://$CT_IP:8080"
 assert_out "Daten     : /var/lib/hermes-life-os/.hermes/life-os"
 assert_out "Konfig    : /etc/hermes-life-os/hermes-life-os.env"
+
+t "Port-Erkennung ohne Env: Dashboard-Unit vor interner 18090-Unit"
+reset_state
+seed_ct
+sed -i '/^HERMES_LIFE_OS_PORT=/d' "$ENV_PATH"
+sed -i 's/--port 8080/--port 9090/' "$DASHBOARD_UNIT_PATH"
+ec=$(run_installer --status --non-interactive); assert_exit 0 "$ec"
+assert_out "URL       : http://$CT_IP:9090"
 
 t "bash -c-Muster: -- als \$0 + --status als \$1"
 reset_state
@@ -1259,6 +1290,13 @@ assert_out "Service hermes-life-os-dashboard ist NICHT aktiv"
 assert_out "Installation unvollständig"
 assert_out "Phase     : Verifikation"
 assert_out "hermes-life-os-dashboard.service"
+
+t "PWA-Bausteine fehlen → Verifikation schlägt fehl"
+reset_state
+touch "$HS/host_pwa_fail"
+ec=$(run_installer --non-interactive); assert_exit 1 "$ec"
+assert_out "PWA-Bausteine antworten nicht wie erwartet"
+assert_out "Phase     : Verifikation"
 
 t "Health-Endpunkt-Fehler bricht Verifikation ab"
 reset_state

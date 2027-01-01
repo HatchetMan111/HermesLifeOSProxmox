@@ -50,7 +50,7 @@ export const METRICS = {
   },
   hydration: {
     key: 'hydration',
-    label: 'Hydration',
+    label: 'Wasser',
     unit: ' Gläser',
     color: '#2dd4bf',
     icon: 'hydration',
@@ -216,4 +216,86 @@ export function dedupeLagged(list) {
     out.push(c)
   }
   return out
+}
+
+
+// ── Datum & Tageshelfer ─────────────────────────────────────────────────────
+export function todayISO() {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export function shiftDateISO(iso, days) {
+  const d = parseISODate(iso)
+  d.setDate(d.getDate() + days)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export function formatDateNumeric(iso) {
+  const [y, m, d] = String(iso || '').split('-')
+  if (!y || !m || !d) return String(iso || '')
+  return `${d}.${m}.${y}`
+}
+
+export function formatTime(ts) {
+  if (!ts) return ''
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ''
+  return new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(d)
+}
+
+export function dayLabel(iso, today) {
+  if (!iso) return ''
+  if (iso === today) return 'Heute'
+  const yesterday = today ? shiftDateISO(today, -1) : ''
+  if (iso === yesterday) return 'Gestern'
+  return formatDateLong(iso)
+}
+
+// ── Skalen-Texte für den Check-in ───────────────────────────────────────────
+export function moodWord(value) {
+  const n = Number(value)
+  if (n <= 2) return 'sehr schlecht'
+  if (n <= 4) return 'eher schlecht'
+  if (n <= 6) return 'geht so'
+  if (n <= 8) return 'gut'
+  return 'super'
+}
+
+export function moodFaceLevel(value) {
+  const n = Number(value)
+  if (n <= 2) return 1
+  if (n <= 4) return 2
+  if (n <= 6) return 3
+  if (n <= 8) return 4
+  return 5
+}
+
+export function stressWord(value) {
+  const n = Number(value)
+  if (n <= 2) return 'entspannt'
+  if (n <= 4) return 'ruhig'
+  if (n <= 6) return 'mittel'
+  if (n <= 8) return 'angespannt'
+  return 'sehr gestresst'
+}
+
+export function sleepQualityWord(value) {
+  const n = Number(value)
+  if (n <= 3) return 'schlecht erholt'
+  if (n <= 6) return 'mittel erholt'
+  if (n <= 8) return 'gut erholt'
+  return 'top erholt'
+}
+
+export const ENERGY_LEVEL_LABELS = {
+  low: 'Niedrig',
+  medium: 'Mittel',
+  high: 'Hoch',
 }

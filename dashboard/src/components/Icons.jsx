@@ -156,6 +156,98 @@ export const IconSpark = (p) => (
   </Svg>
 )
 
+export const IconTrash = (p) => (
+  <Svg {...p}>
+    <path d="M4.5 7h15M9.5 7V5.2c0-.6.5-1.2 1.1-1.2h2.8c.6 0 1.1.6 1.1 1.2V7" />
+    <path d="M7 7l.8 12.2c.1.9.8 1.5 1.7 1.5h5c.9 0 1.6-.6 1.7-1.5L17 7" />
+    <path d="M10.2 11v5.5M13.8 11v5.5" />
+  </Svg>
+)
+export const IconPlus = (p) => (
+  <Svg {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </Svg>
+)
+export const IconCalendar = (p) => (
+  <Svg {...p}>
+    <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+    <path d="M8 3.5v3M16 3.5v3M3.5 10h17" />
+  </Svg>
+)
+export const IconWifiOff = (p) => (
+  <Svg {...p}>
+    <path d="M3.5 9.5a13 13 0 0 1 5.2-3M14.8 7.2a13 13 0 0 1 5.7 2.3" />
+    <path d="M6.5 12.8a8.5 8.5 0 0 1 3.4-1.8M15.5 11.5a8.5 8.5 0 0 1 2 1.3" />
+    <path d="M9.3 16a4 4 0 0 1 5.4 0M12 19.2h.01M4 4l16 16" />
+  </Svg>
+)
+
+export function MoodFace({ level = 3, size = 40, className = '' }) {
+  const mouths = {
+    1: 'M8 16.4c1.2-1.6 2.5-2.3 4-2.3s2.8.7 4 2.3',
+    2: 'M8.4 15.9c1.1-.8 2.3-.9 3.6-.2 1.3-.7 2.5-.6 3.6.2',
+    3: 'M8.6 15.4h6.8',
+    4: 'M8.4 14.2c1.1 1.4 2.3 2.1 3.6 2.1s2.5-.7 3.6-2.1',
+    5: 'M7.8 13.4c1.3 2.2 2.7 3.3 4.2 3.3s2.9-1.1 4.2-3.3',
+  }
+  const mouth = mouths[level] || mouths[3]
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="9" cy="10" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="10" r="0.9" fill="currentColor" stroke="none" />
+      <path d={mouth} />
+    </svg>
+  )
+}
+
+export function BatteryIcon({ level = 'medium', size = 20, className = '' }) {
+  const bars = { low: 1, medium: 2, high: 3 }[level] || 2
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="2.8" y="7.2" width="16.4" height="9.6" rx="2.2" />
+      <path d="M21.5 10.2v3.6" />
+      {[0, 1, 2].map((i) => (
+        <rect
+          key={i}
+          x={4.6 + i * 4.9}
+          y="9.2"
+          width="3.6"
+          height="5.6"
+          rx="1"
+          fill="currentColor"
+          stroke="none"
+          opacity={i < bars ? 1 : 0.18}
+        />
+      ))}
+    </svg>
+  )
+}
+
 export const METRIC_ICONS = {
   mood: IconMood,
   energy: IconEnergy,

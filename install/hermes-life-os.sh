@@ -6,7 +6,7 @@
 #  Erstellt einen unprivilegierten LXC-Container (Debian 12, Fallback 13) und
 #  installiert darin Hermes Life OS (https://github.com/Lethe044/hermes-life-os,
 #  MIT): ein local-first Self-Tracking-/Life-OS mit 456 Tools, Chat-Agent und
-#  read-only Web-Dashboard. Daten liegen ausschließlich im Container unter
+#  modernem Web-Dashboard mit direktem Check-in. Daten liegen ausschließlich im Container unter
 #  /var/lib/hermes-life-os/.hermes/life-os (JSON).
 #
 #  Architektur im Container: Python-venv unter /opt/hermes-life-os/.venv mit
@@ -34,7 +34,7 @@
 set -Eeuo pipefail
 
 # ── Defaults ────────────────────────────────────────────────────────────────
-INSTALLER_VERSION="1.1.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
+INSTALLER_VERSION="1.2.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
 APP_NAME="Hermes Life OS"
 APP_SLUG="hermes-life-os"
 APP_PORT="${PORT:-8080}"
@@ -175,11 +175,12 @@ ${APP_NAME}-Installer für Proxmox VE (Installer v${INSTALLER_VERSION})
   bash hermes-life-os.sh [Optionen]
 
 Aktion (ohne Angabe = Installation):
-  --update           Vorhandene Installation aktualisieren (PyPI-Paket + Service)
+  --update           Vorhandene Installation aktualisieren (PyPI-Paket, Dashboard-Build + Dienste)
   --uninstall        Container samt Hermes-Life-OS-Daten löschen (pct destroy --purge)
   --status           Status der Installation anzeigen
   --debug            Bash-Trace (set -x) für vollständige Fehlersuche
   --non-interactive  Keine Rückfragen, Defaults + Umgebungsvariablen verwenden
+  --yes, -y          Alias für --non-interactive (z. B. bei --uninstall)
   -h, --help         Diese Hilfe
 
 Container:
@@ -196,7 +197,7 @@ Container:
   --privileged       Privileged Container (nicht empfohlen)
 
 Hermes Life OS:
-  --port PORT        Port des Web-Dashboards im Container (Default: ${APP_PORT})
+  --port PORT        Port des öffentlichen Dashboards (Default: ${APP_PORT}; 18090 intern reserviert)
   --version X.Y.Z    PyPI-Version pinnen (Default: aktuelle Version von PyPI)
   --provider NAME    LLM-Provider: ollama | openai | anthropic | openrouter
   --api-key KEY      API-Key für openai | anthropic | openrouter (mit --provider)
@@ -259,7 +260,7 @@ parse_args() {
       --update)          UPDATE=true; shift ;;
       --uninstall)       UNINSTALL=true; shift ;;
       --status)          STATUS_CHECK=true; shift ;;
-      --non-interactive) NON_INTERACTIVE=1; shift ;;
+      --non-interactive|--yes|-y) NON_INTERACTIVE=1; shift ;;
       --debug|-x)        set -x; shift ;;
       -h|--help)         usage; exit 0 ;;
       -*)                err "Unbekannte Option: $1"; usage >&2; exit 1 ;;
@@ -579,7 +580,7 @@ create_container() {
     --features "nesting=1,keyctl=1"
     --onboot 1
     --start 1
-    --description "${APP_NAME} – ${UPSTREAM_URL} · Installer ${REPO_URL}"
+    --description "${APP_NAME} - ${UPSTREAM_URL} | Installer ${REPO_URL}"
   )
 
   if [[ -n "$CT_IP" ]]; then
@@ -619,7 +620,8 @@ wait_for_container() {
 
   local dns_ok=0
   for ((i = 1; i <= 30; i++)); do
-    if pct exec "$CT_ID" -- getent hosts pypi.org >/dev/null 2>&1; then
+    if pct exec "$CT_ID" -- getent hosts pypi.org >/dev/null 2>&1 \
+      && pct exec "$CT_ID" -- getent hosts registry.npmjs.org >/dev/null 2>&1; then
       dns_ok=1
       break
     fi
@@ -627,7 +629,7 @@ wait_for_container() {
   done
   if ((dns_ok == 0)); then
     pct exec "$CT_ID" -- cat /etc/resolv.conf >&2 || true
-    die "Kein DNS im Container (getent hosts pypi.org schlug fehl) – /etc/resolv.conf prüfen."
+    die "Kein DNS im Container (pypi.org/registry.npmjs.org nicht auflösbar) – /etc/resolv.conf prüfen."
   fi
   ok "DNS im Container funktioniert"
 }
@@ -680,8 +682,19 @@ fail() { printf '[setup] FEHLER: %s\n' "$*" >&2; exit 1; }
 trap 'printf "[setup] FEHLER in Zeile %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 msg "Installiere Basis-Pakete (python3, venv, curl, git, nodejs, npm) ..."
-apt-get update -qq
-apt-get install -y -qq ca-certificates curl git nodejs npm python3 python3-venv
+run_apt() { # apt-Lock-Retry: apt-daily kann den Lock kurz halten
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if "$@"; then return 0; fi
+    msg "apt-Versuch ${attempt}/5 fehlgeschlagen – warte 10 s ..."
+    sleep 10
+  done
+  return 1
+}
+run_apt apt-get update -qq || fail "apt-get update ist fehlgeschlagen (Netzwerk/Repository prüfen)."
+run_apt apt-get install -y -qq ca-certificates curl git nodejs npm python3 python3-venv \
+  || fail "Basis-Pakete konnten nicht installiert werden (apt-get install)."
+apt-get check >/dev/null 2>&1 || fail "Paketabhängigkeiten sind nach der Installation beschädigt (apt-get check)."
 
 msg "Lege Systemuser ${SERVICE_USER} und Verzeichnisse an ..."
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
@@ -741,11 +754,12 @@ else
   git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$UI_SRC_DIR"
 fi
 [[ -f "${UI_SRC_DIR}/dashboard/server.py" ]] || fail "dashboard/server.py fehlt im Installer-Repo (${REPO_URL})."
+[[ -f "${UI_SRC_DIR}/dashboard/lifeos_service.py" ]] || fail "dashboard/lifeos_service.py fehlt im Installer-Repo (${REPO_URL})."
 ( cd "${UI_SRC_DIR}/dashboard" && npm_config_cache=/tmp/hlo-npm-cache npm ci --no-audit --no-fund && npm_config_cache=/tmp/hlo-npm-cache npm run build )
 [[ -f "${UI_SRC_DIR}/dashboard/dist/index.html" ]] || fail "Frontend-Build hat kein dist/index.html erzeugt."
 rm -rf "$UI_DIR"
 mkdir -p "$UI_DIR"
-cp "${UI_SRC_DIR}/dashboard/server.py" "${UI_DIR}/server.py"
+cp "${UI_SRC_DIR}/dashboard/"*.py "${UI_DIR}/"
 cp -r "${UI_SRC_DIR}/dashboard/dist" "${UI_DIR}/dist"
 chown -R root:root "$UI_DIR"
 chmod -R a+rX "$UI_DIR"
@@ -895,8 +909,8 @@ chmod 0755 /usr/local/bin/hermes-life-os-shell
 
 msg "Aktiviere und starte Dienste ..."
 systemctl daemon-reload
-systemctl enable "${SERVICE_NAME}.service" >/dev/null 2>&1 || true
-systemctl enable "${DASHBOARD_SERVICE}.service" >/dev/null 2>&1 || true
+systemctl enable "${SERVICE_NAME}.service" >/dev/null
+systemctl enable "${DASHBOARD_SERVICE}.service" >/dev/null
 systemctl restart "${SERVICE_NAME}.service"
 systemctl restart "${DASHBOARD_SERVICE}.service"
 msg "Setup abgeschlossen (Modus: ${MODE})."
@@ -937,11 +951,17 @@ detect_effective_port() {
   EFFECTIVE_PORT="$APP_PORT"
   local p=""
   p=$(env_file_value HERMES_LIFE_OS_PORT)
-  if [[ ! "$p" =~ ^[0-9]+$ ]]; then
+  # Öffentlicher Port steht in der Dashboard-Unit (Fallback Alt-Installation:
+  # Web-Unit). Die interne 18090-Unit darf nie als öffentlicher Port gelten.
+  if [[ ! "$p" =~ ^[0-9]+$ || "$p" == "$UPSTREAM_PORT" ]]; then
+    p=$( { pct exec "$CT_ID" -- cat /etc/systemd/system/hermes-life-os-dashboard.service 2>/dev/null || true; } \
+      | grep -oE -- '--port[ =][0-9]+' | head -n1 | grep -oE '[0-9]+' || true)
+  fi
+  if [[ ! "$p" =~ ^[0-9]+$ || "$p" == "$UPSTREAM_PORT" ]]; then
     p=$( { pct exec "$CT_ID" -- cat /etc/systemd/system/hermes-life-os-web.service 2>/dev/null || true; } \
       | grep -oE -- '--port[ =][0-9]+' | head -n1 | grep -oE '[0-9]+' || true)
   fi
-  if [[ "$p" =~ ^[0-9]+$ ]]; then
+  if [[ "$p" =~ ^[0-9]+$ && "$p" != "$UPSTREAM_PORT" ]]; then
     EFFECTIVE_PORT="$p"
   fi
 }
@@ -984,7 +1004,7 @@ verify_install() {
   CURRENT_STAGE="Verifikation"
   detect_effective_port
 
-  local web_ok=0 dash_ok=0 http_ok=0 api_ok=0 health_ok=0 i base url
+  local web_ok=0 dash_ok=0 http_ok=0 api_ok=0 health_ok=0 pwa_ok=0 boot_ok=0 i base url onboot
   for ((i = 1; i <= 15; i++)); do
     web_ok=0; dash_ok=0
     if pct exec "$CT_ID" -- systemctl is-active --quiet hermes-life-os-web.service; then web_ok=1; fi
@@ -1044,7 +1064,29 @@ verify_install() {
     err "Health-Endpunkt antwortet nicht wie erwartet (${base}/api/healthz)"
   fi
 
-  if ((web_ok && dash_ok && http_ok && api_ok && health_ok)); then
+  for ((i = 1; i <= 5; i++)); do
+    if curl -fsS --max-time 5 "${base}/manifest.webmanifest" 2>/dev/null | grep -q '"start_url"' \
+      && curl -fsS --max-time 5 "${base}/sw.js" 2>/dev/null | grep -q 'addEventListener'; then
+      pwa_ok=1
+      break
+    fi
+    sleep 1
+  done
+  if ((pwa_ok)); then
+    ok "PWA-Bausteine antworten (manifest.webmanifest + sw.js)"
+  else
+    err "PWA-Bausteine antworten nicht wie erwartet (${base}/manifest.webmanifest, ${base}/sw.js)"
+  fi
+
+  onboot=$(pct config "$CT_ID" 2>/dev/null | awk -F': ' '/^onboot:/ {print $2; exit}')
+  if [[ "$onboot" == "1" ]]; then
+    boot_ok=1
+    ok "Container startet automatisch mit (onboot=1)"
+  else
+    err "Container hat onboot=${onboot:-0} – bitte 'pct set ${CT_ID} --onboot 1' setzen."
+  fi
+
+  if ((web_ok && dash_ok && http_ok && api_ok && health_ok && pwa_ok && boot_ok)); then
     return 0
   fi
 
@@ -1077,7 +1119,7 @@ summary() {
   printf '\n'
   ok "${APP_NAME} ${RESOLVED_VERSION} ist bereit!"
   printf '  URL          : %s%s%s\n' "$GN" "$url" "$CL"
-  printf '  Dashboard    : modernes React-Dashboard, read-only, KEIN Login – nur im LAN betreiben\n'
+  printf '  Dashboard    : modernes React-Dashboard mit direktem Check-in, KEIN Login – nur im LAN betreiben\n'
   printf '  Version      : %s\n' "${RESOLVED_VERSION:-unbekannt}"
   printf '  Container    : %s (%s) – %s\n' "$CT_ID" "$hn" "$(pct status "$CT_ID" 2>/dev/null | awk '{print $2}' || true)"
   printf '  IP           : %s\n' "$CT_IP_ADDR"
@@ -1185,11 +1227,17 @@ do_update() {
 
   local existing_port
   existing_port=$(env_file_value HERMES_LIFE_OS_PORT)
-  if [[ ! "$existing_port" =~ ^[0-9]+$ ]]; then
+  if [[ ! "$existing_port" =~ ^[0-9]+$ || "$existing_port" == "$UPSTREAM_PORT" ]]; then
+    existing_port=$( { pct exec "$CT_ID" -- cat /etc/systemd/system/hermes-life-os-dashboard.service 2>/dev/null || true; } \
+      | grep -oE -- '--port[ =][0-9]+' | head -n1 | grep -oE '[0-9]+' || true)
+  fi
+  if [[ ! "$existing_port" =~ ^[0-9]+$ || "$existing_port" == "$UPSTREAM_PORT" ]]; then
     existing_port=$( { pct exec "$CT_ID" -- cat /etc/systemd/system/hermes-life-os-web.service 2>/dev/null || true; } \
       | grep -oE -- '--port[ =][0-9]+' | head -n1 | grep -oE '[0-9]+' || true)
   fi
-  [[ "$existing_port" =~ ^[0-9]+$ ]] || existing_port=8080
+  if [[ ! "$existing_port" =~ ^[0-9]+$ || "$existing_port" == "$UPSTREAM_PORT" ]]; then
+    existing_port=8080
+  fi
   if [[ "$PORT_SET" == true && "$APP_PORT" != "$existing_port" ]]; then
     die "--port ${APP_PORT} weicht von der bestehenden Installation (${existing_port}) ab – Port-Änderung wird von --update nicht unterstützt."
   fi
