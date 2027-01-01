@@ -713,11 +713,20 @@ msg "Erstelle venv und installiere ${SPEC}${VERSION:+ ==${VERSION}} ..."
 if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
   python3 -m venv "$VENV_DIR"
 fi
-"${VENV_DIR}/bin/pip" install --quiet --disable-pip-version-check --upgrade pip
+run_pip() { # Netzwerk-Retry für PyPI
+  local attempt
+  for attempt in 1 2 3; do
+    if "${VENV_DIR}/bin/pip" install --quiet --disable-pip-version-check "$@"; then return 0; fi
+    msg "pip-Versuch ${attempt}/3 fehlgeschlagen – warte 10 s ..."
+    sleep 10
+  done
+  return 1
+}
+run_pip --upgrade pip || fail "pip-Upgrade ist fehlgeschlagen (Netzwerk/PyPI prüfen)."
 if [[ -n "$VERSION" ]]; then
-  "${VENV_DIR}/bin/pip" install --quiet --disable-pip-version-check --upgrade "${SPEC}==${VERSION}"
+  run_pip --upgrade "${SPEC}==${VERSION}" || fail "Installation von ${SPEC}==${VERSION} ist fehlgeschlagen (Netzwerk/PyPI prüfen)."
 else
-  "${VENV_DIR}/bin/pip" install --quiet --disable-pip-version-check --upgrade "$SPEC"
+  run_pip --upgrade "$SPEC" || fail "Installation von ${SPEC} ist fehlgeschlagen (Netzwerk/PyPI prüfen)."
 fi
 chmod -R a+rX "$APP_DIR"
 
@@ -756,7 +765,21 @@ else
 fi
 [[ -f "${UI_SRC_DIR}/dashboard/server.py" ]] || fail "dashboard/server.py fehlt im Installer-Repo (${REPO_URL})."
 [[ -f "${UI_SRC_DIR}/dashboard/lifeos_service.py" ]] || fail "dashboard/lifeos_service.py fehlt im Installer-Repo (${REPO_URL})."
-( cd "${UI_SRC_DIR}/dashboard" && npm_config_cache=/tmp/hlo-npm-cache npm ci --no-audit --no-fund && npm_config_cache=/tmp/hlo-npm-cache npm run build )
+run_npm_ci() { # Netzwerk-Retry für npm-Registry
+  local attempt
+  for attempt in 1 2 3; do
+    if ( cd "${UI_SRC_DIR}/dashboard" && npm_config_cache=/tmp/hlo-npm-cache npm ci --no-audit --no-fund ); then
+      return 0
+    fi
+    msg "npm-ci-Versuch ${attempt}/3 fehlgeschlagen – räume Cache auf und warte 10 s ..."
+    rm -rf /tmp/hlo-npm-cache "${UI_SRC_DIR}/dashboard/node_modules"
+    sleep 10
+  done
+  return 1
+}
+run_npm_ci || fail "npm ci ist fehlgeschlagen (Netzwerk/Registry prüfen)."
+( cd "${UI_SRC_DIR}/dashboard" && npm_config_cache=/tmp/hlo-npm-cache npm run build ) \
+  || fail "Dashboard-Build (npm run build) ist fehlgeschlagen."
 [[ -f "${UI_SRC_DIR}/dashboard/dist/index.html" ]] || fail "Frontend-Build hat kein dist/index.html erzeugt."
 rm -rf "$UI_DIR"
 mkdir -p "$UI_DIR"
