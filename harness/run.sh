@@ -858,7 +858,7 @@ fi
 assert_fcontains "$HS/ct_200.create" "--onboot 1"
 assert_fcontains "$HS/ct_200.create" "--start 1"
 assert_fcontains "$HS/ct_200.create" "--password "
-assert_calls 1 "apt-get install -y -qq ca-certificates curl git nodejs npm python3 python3-venv"
+assert_calls 1 "apt-get install -y -qq --no-install-recommends ca-certificates curl git nodejs npm python3 python3-venv"
 assert_calls 1 "useradd --system --user-group --home-dir $DATA_PATH --create-home --shell /usr/sbin/nologin hermes-life-os"
 assert_calls 1 "pip install --quiet --disable-pip-version-check --upgrade hermes-life-os[web,encryption]==1.64.0"
 assert_calls 1 "git clone --depth 1 --branch main https://github.com/HatchetMan111/HermesLifeOSProxmox $APP_PATH/ui-src"

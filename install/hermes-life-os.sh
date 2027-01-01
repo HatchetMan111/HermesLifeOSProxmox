@@ -693,7 +693,7 @@ run_apt() { # apt-Lock-Retry: apt-daily kann den Lock kurz halten
   return 1
 }
 run_apt apt-get update -qq || fail "apt-get update ist fehlgeschlagen (Netzwerk/Repository prüfen)."
-run_apt apt-get install -y -qq ca-certificates curl git nodejs npm python3 python3-venv \
+run_apt apt-get install -y -qq --no-install-recommends ca-certificates curl git nodejs npm python3 python3-venv \
   || fail "Basis-Pakete konnten nicht installiert werden (apt-get install)."
 apt-get check >/dev/null 2>&1 || fail "Paketabhängigkeiten sind nach der Installation beschädigt (apt-get check)."
 
